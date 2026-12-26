@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import socket
+import time
 import tarfile
 import tempfile
 import urllib.request
@@ -86,6 +88,19 @@ def parakeet(work, target):
 def prompts(target, language):
     prefix = "PIPER_EN" if language == "en" else "PIPER"
     host = os.environ.get(prefix + "_IP", "")
+    if host == "piper-" + language and os.getenv("HYBRID_SPEECH_MODE") == "managed":
+        for attempt in range(90):
+            try:
+                address = socket.gethostbyname(host)
+                if not _is_lan(address):
+                    raise ValueError("Piper must resolve to a local address")
+                with socket.create_connection((address, 10200), timeout=2):
+                    host = address
+                    break
+            except OSError:
+                if attempt == 89:
+                    raise
+                time.sleep(2)
     if not _is_lan(host):
         raise ValueError(f"Set {prefix}_IP to a private IP running {language} Wyoming Piper")
     port = int(os.getenv(prefix + "_PORT", "10200"))
@@ -131,7 +146,13 @@ def install(data, languages=None):
     initial = {"mode": "local", "tools": {"kind": "gemma"}, "extended_history": True,
                "stt": {"primary": {"kind": "wyoming", "endpoint": os.getenv("WYOMING_STT", "")}}}
     existing = cfg.exists()
-    profile = ProviderConfig.parse(json.loads(cfg.read_text()) if existing else initial)
+    raw = json.loads(cfg.read_text()) if existing else initial
+    managed = os.getenv("HYBRID_SPEECH_MODE") in ("managed", "external")
+    if existing and managed and raw.get("mode") != "api":
+        primary = raw.setdefault("stt", {}).get("primary") or {}
+        if primary.get("kind", "none") in ("none", "wyoming"):
+            raw["stt"]["primary"] = dict(primary, **initial["stt"]["primary"])
+    profile = ProviderConfig.parse(raw)
     if profile.stt.primary.kind != "wyoming":
         raise ValueError("Set the primary STT to a local Wyoming server before provisioning")
     if languages is None:
@@ -167,7 +188,7 @@ def install(data, languages=None):
                 vosk(Path(tmp), stage, lang)
                 stage.rename(dest)
         flag.touch(exist_ok=True)
-    if not existing:
+    if not existing or managed:
         profile.save(cfg)
 
 

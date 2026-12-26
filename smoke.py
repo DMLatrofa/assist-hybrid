@@ -41,4 +41,17 @@ with socket.create_connection(("127.0.0.1", int(os.getenv("DEMO_VOICE_PORT", "10
         assert header["type"] == "info"
         for key in ("data_length", "payload_length"):
             stream.read(header.get(key, 0))
-print("Demo HTTP + Wyoming OK")
+# Validate the independent profile against the same fake Assist catalog.
+cfg = json.loads(request("/house/config"))
+assert "My home" in request("/house")
+items = [{"id": row["id"], "identity": row["identity"], "names": ["office", "studio"]}
+         for row in cfg["catalog"] if row["role"] in ("lights", "heat")]
+assert len(items) == 2
+draft = dict(revision=cfg["revision"], active=True, degrees=25, items=items)
+for language, phrase, service in (("it", "Accendi termosifone studio", "climate.set_temperature"),
+                                   ("en", "Turn on the office light", "light.turn_on")):
+    preview = json.loads(request("/house/preview", dict(draft, text=phrase, language=language)))
+    assert preview["preview"][0]["service"] == service, preview
+    if language == "it":
+        assert preview["preview"][0]["data"]["temperature"] == 25
+print("Demo HTTP + Wyoming + profile previews OK")

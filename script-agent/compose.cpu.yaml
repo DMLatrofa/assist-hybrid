@@ -25,6 +25,8 @@ services:
       - "127.0.0.1:${SCRIPT_AGENT_WEB_PORT:-15026}:5000"
       - "${SCRIPT_AGENT_WYOMING_BIND:-127.0.0.1}:${SCRIPT_AGENT_WYOMING_PORT:-10526}:10500"
     environment:
+      HYBRID_START_RESTRICTED: ${HYBRID_START_RESTRICTED:-false}
+      HYBRID_SPEECH_MODE: ${HYBRID_SPEECH_MODE:-manual}
       INSTALL_ENGLISH_SPEECH: ${INSTALL_ENGLISH_SPEECH:-false}
       PIPER_EN_IP: ${PIPER_EN_IP:-}
       PIPER_EN_PORT: ${PIPER_EN_PORT:-10200}
@@ -53,6 +55,29 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  whisper:
+    profiles: [voice-it, voice-en]
+    image: rhasspy/wyoming-whisper@sha256:7f7a34703ccf5ba6bb9343be6c9194caa9422ef2be0cdadb2ea577f092b3dfdd
+    command: ["--model", "small-int8"]
+    restart: unless-stopped
+    volumes: [whisper-data:/data]
+  piper-it:
+    profiles: [voice-it]
+    image: &piper rhasspy/wyoming-piper@sha256:c20e2b4db66e4deafab706bc9200243f6848e87d42e17aa9c7c22b7f8b9d7020
+    command: ["--voice", "it_IT-riccardo-x_low"]
+    restart: unless-stopped
+    ports:
+      - "${SCRIPT_AGENT_WYOMING_BIND:-127.0.0.1}:${HYBRID_TTS_IT:-10226}:10200"
+    volumes: [piper-it-data:/data]
+  piper-en:
+    profiles: [voice-en]
+    image: *piper
+    command: ["--voice", "en_US-lessac-medium"]
+    restart: unless-stopped
+    ports:
+      - "${SCRIPT_AGENT_WYOMING_BIND:-127.0.0.1}:${HYBRID_TTS_EN:-10227}:10200"
+    volumes: [piper-en-data:/data]
+
 secrets:
   hass_token:
     file: ${SCRIPT_AGENT_SECRETS_DIR:-./.deployment}/hass-token
@@ -63,3 +88,6 @@ secrets:
 
 volumes:
   script-agent-data:
+  piper-it-data:
+  piper-en-data:
+  whisper-data:

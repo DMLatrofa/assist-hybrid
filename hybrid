@@ -5,6 +5,7 @@ umask 077
 cd "$(dirname "$0")/script-agent"
 compose() { docker compose --env-file cpu.env -f compose.cpu.yaml "$@"; }
 case "${1:-}" in
+  setup) exec python3 setup_web.py ;;
   init)
     mkdir -p .deployment
     chmod 700 .deployment
@@ -27,10 +28,14 @@ case "${1:-}" in
       echo 'Set SCRIPT_AGENT_HASS_API in script-agent/cpu.env first.' >&2
       exit 1
     fi
-    compose up -d --build --wait --wait-timeout 1800
+    options=(--build)
+    if grep -q '^SCRIPT_AGENT_CPU_IMAGE=ghcr.io/' cpu.env; then
+      options=(--no-build --pull missing)
+    fi
+    compose up -d "${options[@]}" --force-recreate --wait --wait-timeout 1800
     ;;
   status) compose ps ;;
-  stop) compose stop script-agent ;;
+  stop) compose --profile "*" stop ;;
   backup|restore)
     mkdir -p backups
     file=${2:-}
@@ -51,5 +56,5 @@ case "${1:-}" in
         /usr/src/.venv/bin/python /usr/src/data_backup.py "$1" /data "/backup/$file"
     echo "$1 complete — script-agent/backups/$file"
     ;;
-  *) echo 'Usage: ./hybrid init|up|status|stop|backup|restore [archive.zip]' >&2; exit 2 ;;
+  *) echo 'Usage: ./hybrid setup|init|up|status|stop|backup|restore [archive.zip]' >&2; exit 2 ;;
 esac
