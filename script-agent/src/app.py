@@ -242,8 +242,7 @@ async def main() -> None:
 
     if not script_tools:
         _LOGGER.warning(
-            "No scripts are targeted. Expose a script to voice, or enable one in "
-            "the web UI. Agent will not function."
+            "No scripts targeted. Select exposed devices under My home for direct control."
         )
 
     # Prompts edited in the web UI replace the defaults. They are validated here
@@ -298,6 +297,12 @@ async def main() -> None:
                     state.stt_runtime.active_languages.add(lang)
     state.provider_config = provider_config
     state.provider_path = provider_path
+    import home_profile
+    profile_path = provider_path.with_name(home_profile.FILE)
+    state.home_profile = home_profile.load(profile_path)
+    if os.environ.get("HYBRID_START_RESTRICTED") == "true" and not profile_path.exists():
+        state.home_profile = dict(home_profile.EMPTY, active=True)
+        home_profile.save(profile_path, state.home_profile)
     state.provider_credentials = provider_credentials
     state.instructions = instructions
     state.chat_router = chat_router

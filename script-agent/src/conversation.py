@@ -501,6 +501,8 @@ class ConversationCoordinator:
         session = self._session(conversation_id, satellite=satellite)
 
         async def inspect():
+            if getattr(self.state, "home_profile", {}).get("active"):
+                return await self._profile_turn(session, text, speech_language(language), self._snapshot(), True)
             previous = session.pending_alias
             if is_alias_request(text) or (previous and not _interrupts_alias(text, self.state, previous)):
                 return await self._alias_turn(None, text, language, conversation_id, None,
@@ -708,16 +710,18 @@ class ConversationCoordinator:
                 return plan
         return None
 
-    def _inventory_heat(self, room, action, satellite):
+    def _inventory_heat(self, room, action, satellite, singular_radiator):
         catalog = self._catalog()
         tool = catalog.tools.get(heating.CONTROL)
         if not tool or room not in heating.ROOMS or room not in catalog.hass_info.areas:
             return None
         verb = "accendi" if action == "on" else "spegni"
+        # Preserve the single-device validation for each room of a spoken list.
+        noun = "termosifone" if singular_radiator else "riscaldamento"
         for name, ids in tool.name_map.get("stanza", {}).items():
             if list(ids) != [room]:
                 continue
-            match = heating.heating_match(catalog, f"{verb} il riscaldamento in {name}", "it")
+            match = heating.heating_match(catalog, f"{verb} il {noun} in {name}", "it")
             if not match or match.target != room:
                 continue
             plan = self._validate(catalog, match.text, [match.proposal], satellite, "it", (), match)
@@ -796,7 +800,8 @@ class ConversationCoordinator:
         plans = []
         if kind == "lights":
             plans.extend(self._inventory_light(item, satellite) for item in selected)
-        plans.extend(self._inventory_heat(room, request.action, satellite) for room in rooms)
+        plans.extend(self._inventory_heat(room, request.action, satellite, request.singular_radiator)
+                     for room in rooms)
         if not plans or any(p is None for p in plans):
             return rejected
         result = self._assemble_batch(plans, None, scope, rejected)
@@ -1387,6 +1392,35 @@ class ConversationCoordinator:
                 else:
                     flight.task.cancel()
 
+    async def _profile_turn(self, session, text, lang, snapshot, dry_run, flight=None, listing=None):
+        import profile_commands
+        profile = self.state.home_profile
+        if lang not in ("it", "en") or not profile["active"] or not self._current(snapshot):
+            return Plan("error", "Configuration changed.", source="profile")
+        extra = recognize_home_extra(text, lang)
+        if extra and extra.kind in ("clock", "date", "date_time", "weekday"):
+            return await self._home_extra(extra, snapshot, dry_run)
+        if lang == "en" and re.fullmatch(
+                r"(?:what time is it|what's the time|what day is it|what's the date)[?]?", text.strip(), re.I):
+            return await self._plan(session, text, lang)
+        if dry_run:
+            return await profile_commands.run(self, profile, text, lang, snapshot, True)
+        async with self.dispatch_lock:
+            plan = await profile_commands.run(self, profile, text, lang, snapshot, False, flight, session, listing)
+        chat = getattr(self.state, "chat_router", None)
+        if (plan.kind == "clarify" and chat and route_request(text) == "chat"
+                and not is_alias_request(text) and self._current(snapshot)
+                and not any(re.search(r"\b" + re.escape(name) + r"\b", text.casefold())
+                            for row in profile["items"] for name in row["names"])):
+            try:
+                history = conversation_history(session.history, getattr(chat, "share_home", False) is True)
+                response = await chat_reply(chat, chat_text(text), history)
+                plan = Plan("reply", redact_content(response), source="chat")
+            except (ProviderError, OSError, ValueError):
+                plan = Plan("reply", "Chat unavailable." if lang == "en" else "Chat non disponibile.")
+        session.record(text, plan.text, "chat" if plan.source == "chat" else plan.kind, plan.targets)
+        return plan
+
     async def _handle_locked(self, session, text, language, turn_id, satellite, dry_run, flight,
                              conversation_id, audio_token, expected_action, expected_revision, alias_turn,
                              origin):
@@ -1419,6 +1453,15 @@ class ConversationCoordinator:
                     session.abandon_pending()
                     return Plan("reply", "Puoi ripetere il comando con la configurazione attuale?",
                                 issues=["configuration-changed"])
+            if getattr(self.state, "home_profile", {}).get("active"):
+                if vault:
+                    vault.discard(conversation_id, session.pending_audio, turn_id if bound else None)
+                session.abandon_pending()
+                if (expected_action is not None or expected_revision is not None and expected_revision != snapshot[2]
+                        or doubt or record and (record.vosk_conflict or record.vosk_text and text != record.vosk_text)):
+                    return Plan("clarify", "Please repeat." if lang == "en" else "Puoi ripetere?",
+                                source="profile", issues=["profile-conflict"])
+                return await self._profile_turn(session, text, lang, snapshot, dry_run, flight, listing)
             simple = None
             if record and (record.vosk_conflict or record.vosk_text):
                 # Bind the short command to its original text, configuration and

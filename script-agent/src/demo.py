@@ -10,7 +10,12 @@ import app
 
 LIGHT = "light.cucina_principale"
 SCRIPT = "script.script_agent_luci_singole"
-CATALOG = {LIGHT: "Luce cucina", SCRIPT: "Individual lights"}
+CATALOG = {LIGHT: "Luce cucina", SCRIPT: "Individual lights", "climate.office": "Office radiator",
+           "sensor.office": "Office temperature"}
+ATTRS = {LIGHT: {"supported_color_modes": ["hs", "color_temp"]},
+         "climate.office": {"hvac_modes": ["heat", "off"], "supported_features": 1,
+                            "min_temp": 5, "max_temp": 30},
+         "sensor.office": {"device_class": "temperature", "unit_of_measurement": "°C"}}
 FIELDS = {
     "target": {"required": True, "selector": {"entity": {"filter": [{"domain": "light"}],
                                                           "include_entities": [LIGHT]}}},
@@ -29,7 +34,8 @@ async def websocket(request):
     responses = {
         "homeassistant/expose_entity/list": {"exposed_entities": {k: {"conversation": True} for k in CATALOG}},
         "get_services": {"script": {}},
-        "get_states": [dict(entity_id=k, state="off", attributes={"friendly_name": v})
+        "get_states": [dict(entity_id=k, state="21" if k == "sensor.office" else "off",
+                            attributes={"friendly_name": v, **ATTRS.get(k, {})})
                        for k, v in CATALOG.items()],
         "config/floor_registry/list": [],
         "config/device_registry/list": [],

@@ -162,6 +162,81 @@ class InventoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(plan.calls), len(expected))
         self.hass.call_service.assert_not_awaited()
 
+    async def test_spoken_radiator_pairs_use_only_two_controllers(self):
+        from hass_api import SatelliteInfo
+        mic = SatelliteInfo(entity_id="assist_satellite.study", area_id="studio")
+        for text in (
+            "Accendi i termosifoni di studio e corridoio.",
+            "Accendi i termosifoni dello studio e del corridoio",
+            "Accendi i termo sifoni di studio e corridoio",
+            "Accendi il scaldamento in studio e corridoio.",
+            "Accendi il ri scaldamento in studio e in corridoio.",
+            "Accendi i termosifoni di studio e corridoi.",
+            "Accendi i termosifoni, di studio e corridoio",
+            "Accendi i termosifoni di studio ed il corridoio.",
+            "Accendi i termosifoni di studio, e corridoio.",
+            "Accendi i termosifoni di studio e corridoio!",
+            "Spegni i termo-sifoni dello studio e del corridoio",
+        ):
+            with self.subTest(text=text):
+                plan = await self.say(text, session=text, satellite=mic, dry_run=True)
+                self.assertEqual(plan.targets, ("studio", "corridoio"), (plan.text, plan.issues))
+                self.assertEqual([(c.tool_id, c.variables["action"]) for c in plan.calls],
+                                 [(CONTROL, "off" if text.startswith("Spegni") else "on")] * 2)
+        self.hass.call_service.assert_not_awaited()
+
+    async def test_spoken_radiator_pair_never_guesses_an_action_or_another_area(self):
+        from models import Area
+        for text in (
+            "Non accendere i termosifoni di studio e corridoio",
+            "Accenni i termosifoni di studio e corridoio.",
+            "Accendi i termosifoni di studio e corridoio?",
+            "Accendi i termosifoni di studio e corridoio tranne lo studio.",
+            "Accendi i termo sifoni di studio e cucina.",
+            "Accendi i termosifoni di studio o corridoio",
+            "Accendi i termosifoni di studio e corridoi e corridoio.",
+            "Accendi i termosifoni di studio e corridoi laterali.",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse((await self.say(text, session=text, dry_run=True)).calls)
+        self.info.areas["other_hall"] = Area("other_hall", "Corridoi")
+        denied = await self.say("Accendi i termosifoni di studio e corridoi", dry_run=True)
+        self.assertFalse(denied.calls)
+        self.hass.call_service.assert_not_awaited()
+
+
+    async def test_singular_radiator_with_two_rooms_from_speech(self):
+        from hass_api import SatelliteInfo
+        mic = SatelliteInfo(entity_id="assist_satellite.other", area_id="bagno")
+        self.state.geometry.entity_areas.update({"climate.desk": "studio", "climate.hall": "corridoio"})
+        for text, action in (
+                ("accendi il termosifone di studio e corridoio.", "on"),
+                ("Spegni il termosifone dello studio e del corridoio", "off"),
+                ("Accendi termosifone studio e corridoio", "on"),
+                ("Accendi il termo sifone di studio e corridoio", "on")):
+            with self.subTest(text=text):
+                plan = await self.say(text, session=text, satellite=mic, dry_run=True)
+                self.assertEqual(plan.targets, ("studio", "corridoio"), plan.text)
+                self.assertEqual([(c.tool_id, c.variables["action"], c.variables["stanza"]) for c in plan.calls],
+                                 [(CONTROL, action, "studio"), (CONTROL, action, "corridoio")])
+        self.hass.call_service.assert_not_awaited()
+
+    async def test_singular_requires_one_radiator_per_named_room_before_any_dispatch(self):
+        phrase = "accendi il termosifone di studio e corridoio."
+        rooms = self.state.geometry.entity_areas
+        rooms["climate.desk"] = "studio"
+        self.assertFalse((await self.say(phrase)).calls)
+        rooms.update({"climate.hall": "corridoio", "climate.other_hall": "corridoio"})
+        self.assertFalse((await self.say(phrase)).calls)
+        del rooms["climate.other_hall"]
+        for text in ("Accendi il termosifone di studio e cucina", "Accendi il termosifone ovunque",
+                     "Accendi il termosifone di studio e corridoio?",
+                     "Accendi il termosifone di studio e la luce del corridoio"):
+            self.assertFalse((await self.say(text, session=text)).calls, text)
+        self.hass.check_services.assert_not_awaited()
+        self.hass.call_service.assert_not_awaited()
+
+
     async def test_all_and_named_room_controls(self):
         for text, expected, action in (
                 ("Spegni tutti i termosifoni", ROOMS, "off"),

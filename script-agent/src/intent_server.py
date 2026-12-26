@@ -251,7 +251,7 @@ class ScriptAgentEventHandler(AsyncEventHandler):
                         text=_missing_required_error_text(missing),
                         code="missing-required-parameters",
                     ).event())
-                elif plan.kind == "error" and plan.source in ("batch-run", "home-extra"):
+                elif plan.kind == "error" and plan.source in ("batch-run", "home-extra", "profile"):
                     await self.write_event(Handled(text=plan.text, context=response_context,
                                                    continue_conversation=False).event())
                 elif (plan.kind == "error" and has_session and

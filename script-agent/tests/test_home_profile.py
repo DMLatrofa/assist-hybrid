@@ -1,0 +1,171 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import threading
+import unittest
+from unittest.mock import AsyncMock
+
+from flask import Flask
+
+from conversation import ConversationCoordinator
+from hass_api import HomeAssistantInfo
+from models import State, Entity
+import home_profile as hp
+import home_web
+import vosk_shadow
+
+
+def fixture():
+    info = HomeAssistantInfo({}, {}, {}, {})
+    names = {
+        "light.desk": ["office", "studio"], "light.lamp": ["lampada", "lamp"],
+        "climate.red": ["studio", "office"], "climate.blue": ["corridoio", "hall"],
+        "sensor.t": ["office", "studio"], "script.fan": ["ventola", "fan"], "todo.list": ["spesa"]
+    }
+    for key in names:
+        info.entities[key] = Entity(key, key, device_id=key, area_id="test")
+        info.states[key] = State(key, "off", dict(supported_features=1, hvac_modes=["heat", "off"],
+                   min_temp=7, max_temp=28, device_class="temperature", unit_of_measurement="°C",
+                   supported_color_modes=["hs", "color_temp"]))
+    info.states["sensor.t"].state = "20.5"
+    state = SimpleNamespace(hass_info=info, hass=SimpleNamespace(get_home_info=AsyncMock(return_value=info),
+                            call_service=AsyncMock()), tools={}, geometry=None,
+                            configuration_revision=1, configuration_lock=threading.Lock(),
+                            model_rebuilding=threading.Event())
+    items = [dict(id=k, names=names[k], identity=hp.identity(row)) for k, row in hp.catalog(info).items()]
+    body = dict(active=True, degrees=25, items=items)
+    state.home_profile = hp.prepare(body, info)
+    return state, body
+
+
+class ProfileTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.state, self.body = fixture()
+        self.agent = ConversationCoordinator(self.state)
+        self.call = self.state.hass.call_service
+
+    async def say(self, text, lang="it", session="one", **kwargs):
+        return await self.agent.handle(session, text, lang, **kwargs)
+
+    async def test_names_and_modes(self):
+        plan = await self.say("Accendi studio e spegni termosifone corridoio")
+        self.assertEqual(plan.targets, ("light.desk", "climate.blue"))
+        self.assertEqual(self.call.await_count, 2)
+        self.assertEqual(self.call.await_args.args, ("climate", "set_hvac_mode"))
+        self.assertEqual(self.call.await_args.kwargs["service_data"], {"hvac_mode": "off"})
+        self.assertIn("turn on office", vosk_shadow.vocabulary(self.state, "en"))
+        self.assertNotIn("spegni cucina", vosk_shadow.vocabulary(self.state))
+        self.assertIn("20.5", (await self.say("Quanti gradi ci sono in studio?")).text)
+        self.assertEqual(self.call.await_count, 2)
+
+    async def test_start_temperatures(self):
+        self.state.home_profile["items"][3]["degrees"] = 22
+        await self.say("Accendi i termosifoni di studio e corridoio")
+        self.assertEqual([c.kwargs["service_data"]["temperature"] for c in self.call.await_args_list], [25, 22])
+        self.state.hass_info.states["climate.red"].state = "heat"
+        await self.say("Turn on heating in the office", "en")
+        self.assertNotIn("temperature", self.call.await_args.kwargs["service_data"])
+        await self.say("Set the office to 20 degrees", "en")
+        self.assertEqual(self.call.await_args.kwargs["service_data"]["temperature"], 20)
+        await self.say("Metti lo studio a 21 gradi")
+        self.assertEqual(self.call.await_args.kwargs["service_data"]["temperature"], 21)
+
+    async def test_fail_closed(self):
+        for phrase in ("Spegni cucina", "Accendi studio e spegni cucina", "Non spegnere lo studio",
+                       "Accendi termosifone studio e unknown", "Metti studio a 30 gradi",
+                       "Spegnile tutte", "Spegni studio e accendi studio", "spegni studio helena"):
+            result = await self.say(phrase)
+            self.assertNotEqual(result.kind, "action", phrase)
+        await self.say("Accendi studio", expected_action=[])
+        self.state.hass_info.states["light.desk"].state = "unavailable"
+        await self.say("Spegni tutto")
+        self.state.hass_info.entities.pop("light.desk")
+        await self.say("Spegni studio")
+        self.state.hass_info.entities["light.lamp"].device_id = "other"
+        await self.say("Accendi lampada")
+        self.call.assert_not_awaited()
+
+    async def test_previews_and_scripts(self):
+        plan = await self.agent.plan("one", "Luce studio magenta al 20%", "it")
+        self.assertEqual(plan.preview[0]["data"], {"brightness_pct": 20, "hs_color": [300, 100]})
+        await self.say("Turn on the office light", "en", dry_run=True)
+        self.call.assert_not_awaited()
+        await self.say("Run fan", "en", turn_id="same")
+        await self.say("Run fan", "en", turn_id="same")
+        self.assertEqual(self.call.await_count, 1)
+        self.assertEqual(self.call.await_args.args, ("script", "turn_on"))
+        self.assertEqual(self.call.await_args.kwargs["service_data"], {})
+        self.assertEqual(self.call.await_args.kwargs["target"], {"entity_id": "script.fan"})
+
+    async def test_listing_scoped(self):
+        self.state.hass_info.states["light.desk"].state = "on"
+        listing = await self.say("Che luci sono accese?")
+        self.assertTrue(listing._listen_for_followup)
+        self.state.hass_info.states["light.lamp"].state = "on"
+        await self.say("Spegnile tutte", session="other")
+        self.call.assert_not_awaited()
+        await self.say("Spegni solo quella dello studio")
+        self.assertEqual(self.call.await_args.kwargs["target"], {"entity_id": "light.desk"})
+        await self.say("Spegnile tutte")
+        self.assertEqual(self.call.await_count, 1)
+        self.state.hass_info.states["climate.blue"].state = "heat"
+        await self.say("Which radiators are on?", "en")
+        await self.say("Turn them all off", "en")
+        self.assertEqual(self.call.await_args.kwargs["target"], {"entity_id": "climate.blue"})
+
+    async def test_shopping_and_groups(self):
+        await self.say("Aggiungi pane alla lista della spesa")
+        self.assertEqual(self.call.await_args.kwargs["target"], {"entity_id": "todo.list"})
+        self.state.hass_info.states["light.desk"].attributes["entity_id"] = ["light.lamp"]
+        await self.say("Spegni studio")
+        self.assertEqual(self.call.await_count, 1)
+        with self.assertRaises(ValueError):
+            hp.prepare(self.body, self.state.hass_info)
+
+    async def test_config_changed_during_resolution(self):
+        async def change():
+            self.state.configuration_revision += 1
+            return self.state.hass_info
+        self.state.hass.get_home_info.side_effect = change
+        await self.say("Spegni studio")
+        self.call.assert_not_awaited()
+
+    async def test_partial_dispatch(self):
+        self.call.side_effect = [None, RuntimeError("private")]
+        plan = await self.say("Spegni tutto")
+        self.assertEqual(plan.kind, "error")
+        self.assertNotIn("private", plan.text)
+        self.assertEqual(self.call.await_count, 2)
+        self.assertEqual(plan.results[-1]["status"], "unknown")
+
+
+class ProfileWebTests(unittest.TestCase):
+    def test_save_reload_and_preview(self):
+        state, body = fixture()
+        state.hass_info.entities.pop("script.fan")
+        body["items"] = [i for i in body["items"] if i["id"] != "script.fan"]
+        app = Flask(__name__)
+        home_web.install(app, state)
+        with tempfile.TemporaryDirectory() as work, app.test_client() as client:
+            state.provider_path = Path(work) / "providers.json"
+            body.update(revision=client.get("/house/config").json["revision"], text="Turn on office", language="en")
+            self.assertEqual(client.post("/house/preview", json=body).json["preview"][0]["target"], "light.desk")
+            state.hass.call_service.assert_not_awaited()
+            self.assertEqual(client.post("/house/save", json=body).status_code, 400)
+            body["confirm"] = True
+            self.assertEqual(client.post("/house/save", json=body).status_code, 200)
+            self.assertEqual(client.post("/house/save", json=body).status_code, 409)
+            self.assertEqual(hp.load(Path(work) / hp.FILE), state.home_profile)
+            self.assertFalse((Path(work) / hp.FILE).stat().st_mode & 0o077)
+
+    def test_invalid_profiles(self):
+        state, body = fixture()
+        for bad in (True, 36, "22", -1):
+            with self.assertRaises(ValueError):
+                hp.prepare(dict(body, degrees=bad), state.hass_info)
+        body["items"][0]["names"] = ["lampada"]
+        with self.assertRaises(ValueError):
+            hp.prepare(body, state.hass_info)
+        with self.assertRaises(ValueError):
+            hp.validate(json.loads('{"active": false}'))

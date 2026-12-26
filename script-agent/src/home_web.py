@@ -1,0 +1,62 @@
+"""Admin-only catalog and preview. No service execution endpoint."""
+import asyncio
+import secrets
+
+from flask import jsonify, render_template, request
+import home_profile as profile
+import profile_commands
+
+
+def install(app, state):
+    epoch = secrets.token_hex(12)
+
+    def version():
+        return f"{epoch}-{state.configuration_revision}"
+
+    @app.get("/house")
+    def house():
+        return render_template("house.html")
+
+    @app.get("/house/config")
+    def house_config():
+        try:
+            revision = version()
+            info = asyncio.run(state.hass.get_home_info())
+            rows = [dict(r, identity=profile.identity(r)) for r in profile.catalog(info).values()]
+            if revision != version():
+                return jsonify(error="Reload the catalog."), 409
+            return jsonify(revision=revision, catalog=rows, profile=state.home_profile)
+        except Exception:
+            return jsonify(error="Cannot load the Assist catalog. Check the Home Assistant connection."), 503
+
+    @app.post("/house/<operation>")
+    def house_edit(operation):
+        from conversation import ConversationCoordinator
+        if operation not in ("save", "preview"):
+            return jsonify(error="Unknown operation."), 404
+        body = request.get_json()
+        if body.get("revision") != version():
+            return jsonify(error="Configuration changed. Reload the page."), 409
+        try:
+            info = asyncio.run(state.hass.get_home_info())
+            draft = profile.prepare(body, info)
+            if operation == "preview":
+                text, lang = body.get("text"), body.get("language")
+                if not isinstance(text, str) or not 1 <= len(text) <= 500 or lang not in ("it", "en"):
+                    raise ValueError("Choose a language and enter a short command.")
+                coord = ConversationCoordinator(state)
+                plan = asyncio.run(profile_commands.run(coord, draft, text, lang, coord._snapshot(), True))
+                return jsonify(message=plan.text, kind=plan.kind, preview=getattr(plan, "preview", []))
+            if body.get("confirm") is not True:
+                raise ValueError("Review and confirm the selection.")
+            with state.configuration_lock:
+                if body.get("revision") != version() or state.model_rebuilding.is_set():
+                    return jsonify(error="Configuration changed. Reload the page."), 409
+                profile.save(state.provider_path.with_name(profile.FILE), draft)
+                state.home_profile = draft
+                state.configuration_revision += 1
+                return jsonify(revision=version())
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except Exception:
+            return jsonify(error="Unable to update the profile. Check the connection and data volume."), 503

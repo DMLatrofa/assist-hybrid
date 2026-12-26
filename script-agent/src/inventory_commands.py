@@ -22,16 +22,18 @@ class Request:
     action: str = "off"
     rooms: tuple = ()
     reference: str = ""
+    singular_radiator: bool = False
 
 
 def language_id(language):
     return (language or "").lower().replace("_", "-").split("-")[0]
 
 
-def parse(text, language):
+def parse(text, language, *, max_rooms=len(heating.ROOMS)):
     lang = language_id(language)
     line = " ".join(text.casefold().split()).rstrip(".!")
     invalid = Request("invalid")
+    singular = False
     if lang == "it":
         line = re.sub(r"^per favore,? |,? per favore$", "", line)
         if line == "spegni tutto":
@@ -50,18 +52,25 @@ def parse(text, language):
             return Request("follow", rooms=(one[2],), reference="lights" if one[1] == "a" else "heat")
         if re.match(r"^(?:spegnil[ei]\b|spegni (?:solo )?(?:quell[ao]|tutt[oei])\b)", line):
             return invalid
-        heat = re.fullmatch(r"(accendi|spegni|attiva|disattiva) (?:(?:il |i )?(?:riscaldamento|termosifoni|radiatori|caloriferi)) (.+)", line)
+        # Italian ASR may split the noun or put a pause before the room list.
+        # Keep the verb exact. Never infer on/off from a similar-sounding word.
+        heat = re.fullmatch(
+            r"(accendi|spegni|attiva|disattiva) "
+            r"(?:(?:il |i )?(?:riscaldamento|termo[ -]?sifoni|radiatori|caloriferi)"
+            r"|(?:il |i )?(?P<singular>termo[ -]?sifone)"
+            r"|il (?:ri )?scaldamento(?= .+ ed? .+)),? (?P<tail>.+)", line)
         if not heat:
             return None
         action = "on" if heat[1] in ("accendi", "attiva") else "off"
-        tail = heat[2]
+        tail = heat["tail"]
+        singular = bool(heat["singular"])
         if tail in ("ovunque", "dappertutto", "in tutte le stanze", "in tutta la casa", "in tutta casa"):
-            return Request("heat", action)
+            return invalid if singular else Request("heat", action)
         if re.match(r"^(ovunque|dappertutto|in tutt)", tail):
             return invalid
-        if not re.search(r",| e ", tail) or re.search(r"\b(?:spegni|accendi|attiva|disattiva|imposta|metti|regola)\b", tail):
+        if not re.search(r",| ed? ", tail) or re.search(r"\b(?:spegni|accendi|attiva|disattiva|imposta|metti|regola)\b", tail):
             return None
-        parts = re.split(r",\s*(?:e )?| e ", tail)
+        parts = re.split(r",\s*(?:ed? )?| ed? ", tail)
         rooms = tuple(re.sub(r"^(?:(?:in|nel|nello|nella|di|del|dello|della|al|alla) )?(?:(?:il|lo|la) )?", "", p)
                       for p in parts)
     elif lang == "en":
@@ -90,9 +99,9 @@ def parse(text, language):
         rooms = tuple(re.sub(r"^(?:in )?(?:the )?", "", p) for p in re.split(r",\s*(?:and )?| and ", tail))
     else:
         return None
-    if not 2 <= len(rooms) <= len(heating.ROOMS) or not all(rooms):
+    if not 2 <= len(rooms) <= max_rooms or not all(rooms):
         return invalid
-    return Request("heat", action, rooms)
+    return Request("heat", action, rooms, singular_radiator=singular)
 
 
 def room_ids(state, label):
@@ -122,6 +131,15 @@ def resolve_rooms(state, tool, label, offered):
 
     if matches(label):
         return unique(label)
+    # A dropped final vowel must never override a real name in the catalog.
+    if label == "corridoi" and "corridoio" in offered:
+        from action_validation import catalog_aliases
+        if ("corridoi",) in catalog_aliases(state):
+            return ()
+        if any(area != "corridoio" and obj.name.casefold().startswith("corridoi")
+               for area, obj in state.hass_info.areas.items()):
+            return ()
+        return unique("corridoio")
     tokens = label.split()
     if len(tokens) > 16:
         return ()

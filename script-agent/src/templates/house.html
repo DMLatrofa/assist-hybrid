@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% block title %}My home · Assist Hybrid{% endblock %}
+{% block heading %}My home{% endblock %}
+{% block style %}
+.layout {display:grid;grid-template-columns:minmax(0,1.9fr) minmax(295px,1fr);gap:20px;align-items:start}
+.panel {background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px;box-shadow:var(--shadow)}
+.panel p, .panel small {color:var(--muted);font-size:.87rem}
+.panel input:not([type=checkbox]),.panel select {padding:10px;border-radius:7px;min-width:0;width:100%;font:inherit}
+.panel label {font-size:.9rem;font-weight:600}
+.panel input[type=checkbox] {width:18px;height:18px;accent-color:var(--accent);margin:2px 0;flex-shrink:0}
+.bar,.device,.switch {display:flex;align-items:center;gap:12px}
+.bar {justify-content:space-between}
+.bar select {max-width:42%}
+#count {font-size:.83rem;background:var(--accent-soft);color:var(--accent);font-weight:600;border-radius:14px;padding:4px 10px}
+.device {padding:16px 0;border-top:1px solid var(--border);align-items:flex-start}
+.device:last-child {padding-bottom:0}
+.device label {flex:1;min-width:0;overflow-wrap:anywhere;cursor:pointer}
+.device small {display:block;font-weight:400;margin-top:3px}
+.device .settings {width:47%;flex-shrink:0}
+.settings input+input {margin-top:7px}
+.device:has(input:checked) label {color:var(--accent)}
+.side {display:grid;gap:16px;position:sticky;top:14px}
+.side input:not([type=checkbox]) {margin:6px 0 12px}
+#status, #output {white-space:pre-wrap;overflow-wrap:anywhere;font-size:.88rem;margin-top:10px}
+#status {color:var(--success)}
+#status.problem,.device small.problem {color:var(--danger)}
+#output:not(:empty) {padding:12px;background:var(--surface-subtle);border-radius:8px;max-height:250px;overflow:auto}
+.side button {width:100%}
+#preview {flex:1}
+@media(max-width:850px){.layout{grid-template-columns:minmax(0,1fr)}.side{position:static}.panel{padding:14px}.device{flex-wrap:wrap}.device .settings{width:100%;padding-left:30px}}
+{% endblock %}
+{% block content %}
+<p class="page-intro">Choose what Assist Hybrid can control. Add a room name to its main light and its radiator, then try a command before saving.</p>
+<div class="layout">
+<section class="panel">
+  <div class="bar"><h2>Assist devices</h2><span id="count">Loading…</span></div>
+  <p>Only supported entities exposed to Assist appear here. Expose devices in Home Assistant and reload this page to refresh the list.</p>
+  <div class="bar"><input id="search" type="search" placeholder="Find a room or device" aria-label="Search">
+  <select id="filter" aria-label="Filter devices"><option value="">All types</option><option value="selected">Selected</option></select></div>
+  <p>Separate spoken names with commas. For example, <b>office, studio</b>. Use a different name for each light. A group controls all its members.</p>
+  <div id="devices"></div>
+</section>
+<aside class="side">
+  <section class="panel">
+    <h2>Try a command</h2>
+    <p>Uses your draft and current states. No changes to your home.</p>
+    <input id="phrase" aria-label="Command" placeholder="Turn on the office">
+    <div class="bar"><select id="language" aria-label="Command language"><option value="en">English</option><option value="it">Italian</option></select>
+    <button id="preview" class="secondary" disabled>Preview</button></div>
+    <div id="output" aria-live="polite"></div>
+  </section>
+  <section class="panel">
+    <label class="switch"><input type="checkbox" id="active">Use this profile for commands</label>
+    <p id="mode"></p>
+    <label for="degrees">Heating start temperature · °C</label>
+    <input type="number" step="0.5" min="5" max="35" placeholder="Keep the setpoint" id="degrees">
+    <p>Only when switching from off to heat. A room override or an explicit temperature takes priority. Use Celsius thermostats with heat and off modes.</p>
+    <p>For custom automations, select an exposed script and say “run” or “avvia” followed by its name. Scripts receive no parameters and may affect other devices.</p>
+    <button id="save" disabled>Review and save</button>
+    <div role="status" id="status"></div>
+  </section>
+</aside>
+</div>
+{% endblock %}
+{% block script %}
+<script nonce="{{ admin_nonce }}">
+const byId=id=>document.getElementById(id);
+const types={lights:"Lights",heat:"Heating",humidity:"Humidity",temperature:"Temperature",script:"Scripts",shopping:"Shopping list"};
+let revision, devices=[], dirty=false;
+function statusText(message, problem=false) {
+  byId("status").classList.toggle("problem",problem);
+  byId("status").textContent=message;
+}
+function make(tag,parent,text) {
+  const node=document.createElement(tag);
+  if(text) node.textContent=text;
+  parent.append(node);
+  return node;
+}
+function row(item,saved,index) {
+  const el=make("div",byId("devices"));
+  el.className="device";
+  const box=make("input",el);
+  box.type="checkbox"; box.checked=!!saved; box.id="device"+index;
+  const label=make("label",el,item.label);
+  label.htmlFor=box.id;
+  make("small",label,[types[item.role], item.room].filter(Boolean).join(" · "));
+  make("small",label,item.id);
+  if(item.members.length) make("small",label,item.members.join(", "));
+  const changed=saved && JSON.stringify(item.identity)!==JSON.stringify([saved.role,saved.device,saved.area,saved.platform,saved.members]);
+  if(changed) make("small",label,"Changed or missing. Deselect to remove, then reload to review.").className="problem";
+  const panel=make("div",el); panel.className="settings";
+  const names=make("input",panel); names.placeholder="Spoken names";
+  names.setAttribute("aria-label",item.label+" spoken names");
+  names.value=saved?saved.names.join(", "):(item.room||item.label).toLowerCase();
+  let degrees;
+  if(item.role==="heat") {
+    degrees=make("input",panel);
+    Object.assign(degrees,{type:"number",min:"5",max:"35",step:"0.5",placeholder:"Use default °C",value:saved?.degrees??""});
+    degrees.setAttribute("aria-label",item.label+" start temperature");
+  }
+  devices.push({el,box,item,panel,names,degrees,changed});
+}
+function update() {
+  const filter=byId("filter").value, search=byId("search").value.toLowerCase();
+  for(const d of devices) {
+    d.panel.hidden=!d.box.checked;
+    d.el.style.display=((!filter || (filter==="selected"?d.box.checked:d.item.role===filter)) &&
+      (d.el.textContent+" "+d.names.value).toLowerCase().includes(search))?"":"none";
+  }
+  byId("count").textContent=devices.filter(d=>d.box.checked).length+" selected";
+  byId("mode").textContent=byId("active").checked?"Only selected devices and scripts can run. This replaces script routing.":"Script routing is in use. Saving with this switch off allows the Scripts tab to control your home.";
+}
+function temp(field) {
+  if(field && !field.checkValidity()) throw Error("Check the heating temperatures.");
+  return field?.value ? Number(field.value) : null;
+}
+async function requestHouse(endpoint, body) {
+  const response=await adminFetch("{{ url_for('house') }}/"+endpoint,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});
+  const data=await response.json();
+  if(!response.ok) throw Error(data.error||"Request failed.");
+  return data;
+}
+async function send(operation) {
+  const preview=operation==="preview";
+  byId("preview").disabled=byId("save").disabled=true;
+  try {
+    const active=byId("active").checked;
+    const items=devices.filter(d=>d.box.checked).map(d=>{
+      if(d.changed) throw Error("Remove changed or missing devices first.");
+      return {id:d.item.id,identity:d.item.identity,names:d.names.value.split(",").map(n=>n.trim()),degrees:temp(d.degrees)};
+    });
+    const body={revision,active,degrees:temp(byId("degrees")),items};
+    if(preview) {
+      byId("output").textContent="Checking…";
+      const r=await requestHouse(operation,{...body,text:byId("phrase").value,language:byId("language").value});
+      byId("output").textContent=[r.message,...r.preview.map(p=>p.target+" → "+p.service+" "+JSON.stringify(p.data))].join("\n");
+    } else {
+      if(!confirm(active?"Restrict commands to these selections?\n"+(items.map(i=>i.names.join(", ")+" → "+i.id).join("\n")||"No device commands allowed."):"Switch to script routing? The device restrictions on this page will no longer apply.")) return;
+      revision=(await requestHouse(operation,{...body,confirm:true})).revision;
+      dirty=false; statusText(active?"Saved. Profile active.":"Saved. Script routing active.");
+    }
+  } catch(e) {if(preview) byId("output").textContent=e.message; else statusText(e.message,true);}
+  finally {byId("preview").disabled=byId("save").disabled=false;}
+}
+async function loadHouse() {
+  const data=await requestHouse("config");
+  revision=data.revision;
+  const saved=new Map(data.profile.items.map(item=>[item.id,item]));
+  const all=new Map(data.catalog.map(item=>[item.id,item]));
+  for(const [key,item] of saved) if(!all.has(key)) all.set(key,item);
+  for(const [id,title] of Object.entries(types)) byId("filter").add(new Option(title,id));
+  [...all.values()].sort((a,b)=>a.label.localeCompare(b.label)).forEach((item,index)=>row(item,saved.get(item.id),index));
+  if(!devices.length) make("p",byId("devices"),"No supported devices exposed to Assist yet.");
+  byId("active").checked=data.profile.active;
+  byId("degrees").value=data.profile.degrees??"";
+  update();
+  byId("preview").disabled=byId("save").disabled=false;
+}
+document.querySelector(".layout").addEventListener("input",e=>{
+  if(!["search","filter","language","phrase"].includes(e.target.id)) {dirty=true;statusText("Unsaved changes");}
+  byId("output").textContent="";
+  update();
+});
+window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=true;}});
+byId("preview").onclick=()=>send("preview");
+byId("save").onclick=()=>send("save");
+byId("phrase").onkeydown=e=>{if(e.key==="Enter"&&!byId("preview").disabled) send("preview");};
+loadHouse().catch(e=>statusText(e.message,true));
+</script>
+{% endblock %}

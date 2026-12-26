@@ -103,6 +103,9 @@ def select_command(report, free, commands, *, supplemental=False, language="it")
 
 def vocabulary(state, language="it"):
     """Match complete shortcuts against the current local routing tables."""
+    if getattr(state, "home_profile", {}).get("active"):
+        from home_profile import vocabulary as profile_vocabulary
+        return profile_vocabulary(state.home_profile, language)
     if language == "en":
         from english_commands import vocabulary as english_vocabulary
         return english_vocabulary(state, LightFastPath())

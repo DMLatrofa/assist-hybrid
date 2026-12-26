@@ -120,14 +120,22 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call.kwargs["service_data"],
                          {"variables": {"stanza": "studio", "action": "off"}})
 
-    async def test_room_radiator_requires_one_explicit_unambiguous_room(self):
+    async def test_explicit_and_selects_both_similarly_named_rooms(self):
+        state = heating()
+        text = "Spegni il termosifone dello Studio e dello Studio Hobby"
+        plan = await ConversationCoordinator(state).handle("pair", text, "it", dry_run=True)
+        self.assertEqual(plan.targets, ("studio", "studio_hobby"))
+        self.assertEqual([(call.tool_id, call.variables["action"]) for call in plan.calls],
+                         [(CONTROL, "off"), (CONTROL, "off")])
+        state.hass.call_service.assert_not_awaited()
+
+    async def test_room_radiator_requires_explicit_unambiguous_rooms(self):
         state = heating()
         agent = ConversationCoordinator(state)
         for text in (
             "Spegni il termosifone",
             "Spegni i termosifoni dello studio",
             "Spegni il termosifone dello Studio o dello Studio Hobby",
-            "Spegni il termosifone dello Studio e dello Studio Hobby",
             "Spegni il termosifone dello Studio Obby",
             "Non spegnere il termosifone dello studio",
             "Spegni il termosifone dello studio se fa caldo",

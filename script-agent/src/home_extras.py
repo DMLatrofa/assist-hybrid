@@ -289,12 +289,12 @@ def _measurement(row, sensor):
     return f"{label} {sensor.where} è {value} {_SENSOR_UNITS[unit]}."
 
 
-async def _pending_items(hass):
+async def _pending_items(hass, entity=SHOPPING_ENTITY):
     result = await hass.call_service(
         "todo", "get_items", service_data={"status": ["needs_action"]},
-        target={"entity_id": SHOPPING_ENTITY}, return_response=True, timeout=4,
+        target={"entity_id": entity}, return_response=True, timeout=4,
     )
-    response = result.get(SHOPPING_ENTITY) if isinstance(result, dict) else None
+    response = result.get(entity) if isinstance(result, dict) else None
     items = response.get("items") if isinstance(response, dict) else None
     if not isinstance(items, list):
         raise HomeAssistantError("Invalid shopping list response")

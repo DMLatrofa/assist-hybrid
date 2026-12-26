@@ -211,6 +211,8 @@ def _describe_script(
 def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                     *, admin_token: Optional[str] = None) -> Flask:
     flask_app = Flask(__name__)
+    import home_web
+    home_web.install(flask_app, state)
     import alias_web
     alias_web.install(flask_app, state, _apply_candidate)
     if admin_token is None:
