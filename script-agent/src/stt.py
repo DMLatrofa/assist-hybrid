@@ -369,6 +369,24 @@ class SttRuntime:
                                       or _ELLIPSIS_ONLY.fullmatch(v.strip())) for v in views):
             return ""
         commands = getattr(observer.predict, "commands", ())
+        if lang == "it" and isinstance(free, Disagreement) and not all(free.readings):
+            # One uncertain verb and one silent view can never authorize a call,
+            # even if the constrained recognizer supplies a plausible verb.
+            from italian_dictionary import heating_hint
+            hint = heating_hint(free.readings[0] or free.readings[1])
+            if hint:
+                heard = report.get("text", "")
+                prefix, _, tail = heard.partition(" ")
+                target = hint.partition(" ")[2]
+                if (hint in commands and report.get("status") in {"outside", "candidate"}
+                        and (heard == target or (tail == target and prefix not in
+                             {"non", "no", "accendi", "attiva", "annulla"}))):
+                    trace["heating_question"] = True
+                    return free
+                if report.get("status") == "candidate":
+                    trace["vosk_conflict"] = True
+                    return CONFLICT
+                return None
         supplemental = free == "" and report.get("status") == "candidate"
         if supplemental:
             # Silence is not a second vote. Only use the alternate view as a veto
@@ -411,7 +429,8 @@ class SttRuntime:
                     if any(_QTSS_CREDIT.fullmatch(v.strip()) or _ELLIPSIS_ONLY.fullmatch(v.strip())
                            for v in result.readings):
                         result = ""
-                    elif fallback and fallback.kind == "api" and fallback.protocol == "deepseek":
+                    elif trace.get("heating_question") or (
+                            fallback and fallback.kind == "api" and fallback.protocol == "deepseek"):
                         # The reference, not the user-visible text, conveys uncertainty.
                         # Neither reading belongs in the normal diagnostic log or on Wyoming.
                         trace["disagreement"] = result

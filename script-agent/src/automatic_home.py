@@ -4,6 +4,9 @@ from collections import Counter, defaultdict
 import hashlib
 import json
 import logging
+import os
+from pathlib import Path
+import time
 import re
 
 import home_profile as hp
@@ -171,10 +174,17 @@ def build(info, rules, overrides=None):
                 incomplete=sorted(incomplete), stale=sorted(stale), collisions=sorted(n for (_, n), ids in owners.items() if len(ids) > 1))
 
 
+def enabled(path):
+    """Support mounted installations without recreating the Docker service."""
+    flag = os.getenv("HYBRID_DISCOVERY")
+    if flag is not None:
+        return flag == "true"
+    marker = Path(path).with_name("assist-discovery.enabled")
+    return marker.is_file() and not marker.is_symlink() and marker.stat().st_size == 0
+
+
 def configure(state, path, *, script_only=False):
     """Never broaden an existing manual profile or replace a configured script adapter."""
-    import os
-    from pathlib import Path
     path = Path(path)
     manual = path.with_name(hp.FILE)
     state.auto_scripts = False
@@ -186,7 +196,7 @@ def configure(state, path, *, script_only=False):
         state.home_profile = dict(hp.EMPTY, active=True)
         hp.save(manual, state.home_profile)
         return
-    if os.getenv("HYBRID_DISCOVERY") != "true":
+    if not enabled(path):
         return
     marker = path.with_name("assist-script-routing.json")
     file = path.with_name(FILE)
@@ -254,6 +264,7 @@ async def refresh(state):
     fresh = await state.hass.get_home_info()
     unchanged = fingerprint(state.hass_info) == fingerprint(fresh)
     if unchanged and not getattr(state, "auto_scripts", False):
+        state.discovery_checked = time.monotonic()
         return False
     if not state.reload_lock.acquire(blocking=False):
         return False
@@ -264,11 +275,15 @@ async def refresh(state):
             import alias_admin
             tools = await state.hass.get_script_tools(fresh, state.overrides.names)
             state.overrides.scripts.configure_actions(tools)
-            if state.configuration_revision != revision or (unchanged and tools == state.all_tools):
+            if state.configuration_revision != revision:
+                return False
+            if unchanged and tools == state.all_tools:
+                state.discovery_checked = time.monotonic()
                 return False
             import copy
             await asyncio.to_thread(alias_admin.apply_candidate, state, fresh, tools,
                                     copy.deepcopy(state.overrides), prune=False, persist=False)
+            state.discovery_checked = time.monotonic()
         else:
             profile = build(fresh, state.auto_exceptions, state.overrides)
             if not state.configuration_lock.acquire(blocking=False):
@@ -279,6 +294,7 @@ async def refresh(state):
                 state.set_home_info(fresh)
                 state.home_profile = profile
                 state.configuration_revision += 1
+                state.discovery_checked = time.monotonic()
             finally:
                 state.configuration_lock.release()
         return True
@@ -292,4 +308,5 @@ async def watch(state):
         try:
             await refresh(state)
         except Exception:
+            state.discovery_failures = getattr(state, "discovery_failures", 0) + 1
             LOG.warning("Could not refresh the Assist catalog. Keeping the last snapshot.")

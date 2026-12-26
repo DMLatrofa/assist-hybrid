@@ -91,6 +91,7 @@ class Session:
     require_full_command: bool = False
     listing: Optional[inventory.Listing] = None
     profile_prompt: Optional[tuple] = None
+    profile_heat_question: Optional[tuple] = None
     temperature: Optional[TemperatureContext] = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     completed: OrderedDict = field(default_factory=OrderedDict)
@@ -1440,6 +1441,7 @@ class ConversationCoordinator:
                              conversation_id, audio_token, expected_action, expected_revision, alias_turn,
                              origin):
         async with session.lock:
+            heat_question, session.profile_heat_question = session.profile_heat_question, None
             listing, session.listing = session.listing, None
             temperature_context = session.temperature
             session.temperature = None
@@ -1473,7 +1475,30 @@ class ConversationCoordinator:
                     vault.discard(conversation_id, session.pending_audio, turn_id if bound else None)
                 session.abandon_pending()
                 if (expected_action is not None or expected_revision is not None and expected_revision != snapshot[2]
-                        or doubt or record and (record.vosk_conflict or record.vosk_text and text != record.vosk_text)):
+                        or record and (record.vosk_conflict or record.vosk_text and text != record.vosk_text)):
+                    session.profile_prompt = None
+                    return Plan("clarify", "Please repeat." if lang == "en" else "Puoi ripetere?",
+                                source="profile", issues=["profile-conflict"])
+                if lang == "it" and self._current(snapshot):
+                    from profile_commands import radiator_question
+                    rows = self.state.home_profile["items"]
+                    if heat_question and not doubt and _CONFIRM.fullmatch(text.strip()):
+                        scope, expires, hint = heat_question
+                        if (scope != (snapshot, dry_run) or self.store.clock() >= expires
+                                or radiator_question(rows, hint[0]) != hint):
+                            return _clarification_conflict()
+                        text = hint[1]
+                    elif not heat_question and not session.profile_prompt:
+                        heard = text
+                        if doubt:
+                            readings = [r for r in doubt.readings if r]
+                            heard = readings[0] if len(readings) == 1 else ""
+                        hint = radiator_question(rows, heard)
+                        if hint:
+                            session.profile_heat_question = ((snapshot, dry_run), self.store.clock() + 60, hint)
+                            return Plan("clarify", f"Vuoi spegnere il riscaldamento in {hint[3]}?",
+                                        source="profile", issues=["stt-disagreement"])
+                if doubt:
                     session.profile_prompt = None
                     return Plan("clarify", "Please repeat." if lang == "en" else "Puoi ripetere?",
                                 source="profile", issues=["profile-conflict"])
@@ -1812,8 +1837,8 @@ class ConversationCoordinator:
                             lock.release()
                     else:
                         plan.kind = "accepted"
-                        plan.text = ("Command accepted." if (language or "").lower().startswith("en")
-                                     else "Comando accettato.")
+                        plan.text = ("Got it." if (language or "").lower().startswith("en")
+                                     else "Ricevuto.")
                         if (plan.source != "batch-run" and isinstance(receipt, ServiceReceipt)
                                 and receipt.heating_enabled is not None):
                             if call.tool_id == heating.SETPOINT:

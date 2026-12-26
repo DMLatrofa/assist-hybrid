@@ -137,6 +137,18 @@ def disputed_light_question(state, path, readings, language, satellite):
     return off_question(state, path, phrase, language, satellite)
 
 
+def heating_hint(text):
+    """A possible question only. Never feed this correction to the execution path."""
+    match = re.fullmatch(
+        r"(?:spendi|spende) (?:il )?(termosifone|termosicone|riscaldamento) "
+        r"(?:(?:in|di|del|dello|della|dal|dallo|dalla) )?([a-zàèéìòù ]+)[.!]?",
+        " ".join(text.casefold().split()))
+    if match:
+        device = "riscaldamento" if match[1] == "riscaldamento" else "termosifone"
+        return f"spegni {device} {match[2]}"
+    return None
+
+
 def suggest_heating(state, text, language):
     """Only suggest a complete, explicitly located room control for a misheard phrase."""
     if not _italian(language) or uncertain_command(text):
@@ -146,7 +158,9 @@ def suggest_heating(state, text, language):
         r"(?:(?:speni|spegnite) (?:il )?(termosifone|riscaldamento)|"
         r"(?:spegni|spegnite) (?:l['’]omosifone|(?:il )?ternosifone)) ([\w ]+)[.!]?", clean)
     verb = "spegni"
-    if candidate:
+    if hint := heating_hint(clean):
+        _, noun, room = hint.split(" ", 2)
+    elif candidate:
         noun, room = candidate.groups()
     else:
         # Keep these confusions limited to whole verb + noun + room phrases.
@@ -174,11 +188,16 @@ def suggest_heating(state, text, language):
 
 
 def disputed_heating_suggestion(state, readings, language, satellite):
-    """Both readings must support the same question. Neither authorizes a call."""
+    """All available readings must support the question. None authorizes a call."""
     if len(readings) != 2 or not _italian(language):
         return None
+    if not all(readings):
+        text = readings[0] or readings[1]
+        if not heating_hint(text):
+            return None
+        readings = (text,)
     suggestions = [suggest_heating(state, text, language) for text in readings]
-    question = suggestions[0] or suggestions[1]
+    question = next((s for s in suggestions if s), None)
     if not question:
         return None
     for text, suggestion in zip(readings, suggestions):

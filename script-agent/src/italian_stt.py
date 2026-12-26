@@ -177,7 +177,7 @@ def _build_decoder(directory, languages=("it",)):
     model = sherpa_onnx.OfflineRecognizer.from_transducer(
         encoder=str(directory / "encoder.int8.onnx"), decoder=str(directory / "decoder.int8.onnx"),
         joiner=str(directory / "joiner.int8.onnx"), tokens=str(directory / "tokens.txt"),
-        model_type="nemo_transducer", num_threads=3, provider="cpu")
+        model_type="nemo_transducer", num_threads=4, provider="cpu")
 
     def decode(audio, *, profile="live", language="it"):
         pcm = np.frombuffer(audio, dtype="<i2").astype(np.float32) / 32768

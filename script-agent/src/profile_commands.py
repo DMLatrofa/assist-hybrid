@@ -143,6 +143,23 @@ def resolve(rows, text, lang, listed=None):
     return actions
 
 
+def radiator_question(rows, text):
+    """Offer one named room only. A later yes must resolve the same configured entity."""
+    from italian_dictionary import heating_hint
+    hint = heating_hint(text)
+    if not hint:
+        return None
+    room = hint.split(" ", 2)[2]
+    try:
+        row = one(rows, "heat", room)
+        actions = resolve(rows, hint, "it")
+    except Unclear:
+        return None
+    if actions == [Action(row, "off", {})]:
+        return text, hint, row["id"], room
+    return None
+
+
 def checked(row, info, available):
     key = row["id"]
     if key not in available or identity(available[key]) != identity(row):
@@ -327,6 +344,8 @@ async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, 
                 results.append({"script": key, "status": "accepted"})
         finally:
             state.configuration_lock.release()
+        if len(actions) == 1 and actions[0].row["role"] == "lights" and not actions[0].options:
+            return reply("Got it." if en else "Ricevuto.", "action", targets=ids, results=results)
         return reply(("Accepted: " if en else "Accettato: ") + summary, "action", targets=ids, results=results)
     except Unclear:
         return reply("Check the device name or availability." if en else

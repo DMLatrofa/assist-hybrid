@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from wyoming.server import AsyncServer
 
 import overrides
+import automatic_home
 from const import BASE_DIR, AppState
 from diagnostics import Diagnostics
 from gemma4_recognizer import (
@@ -227,7 +228,7 @@ async def main() -> None:
         # something is wrong with Home Assistant, not that everything is gone.
         from alias_admin import invalidate_verifications
         invalidated = invalidate_verifications(all_overrides, hass_info)
-        if ((os.getenv("HYBRID_DISCOVERY") != "true" and
+        if ((not automatic_home.enabled(provider_path) and
              overrides.prune_all(all_overrides, all_tools, hass_info)) or invalidated):
             if overrides_path is not None:
                 overrides.save(overrides_path, all_overrides)
@@ -303,7 +304,6 @@ async def main() -> None:
     state.chat_router = chat_router
     state.alias_chat_scope = read_chat_scope(provider_path.with_name("alias-chat.json"))
     state.set_home_info(hass_info)
-    import automatic_home
     from action_validation import index_assist
     automatic_home.configure(state, provider_path)
     index_assist(state)

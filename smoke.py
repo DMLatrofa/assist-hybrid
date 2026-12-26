@@ -21,6 +21,17 @@ def request(path, data=None):
 
 assert json.loads(request("/status"))["model_loaded"]
 headers["X-Admin-CSRF"] = re.search('name="admin-csrf" content="([^"]+)"', request("/diagnostics"))[1]
+if os.getenv("HYBRID_DISCOVERY") == "true":
+    cfg = json.loads(request("/house/config"))
+    assert cfg["profile"]["automatic"] and not cfg["rules"]
+    assert json.loads(request("/alias/discovery"))["active"]
+    assert "My home" in request("/house")
+    for lang, phrase in (("it", "Spegni cucina"), ("en", "Turn on cucina")):
+        plan = json.loads(request("/test/conversation", dict(text=phrase, language=lang, session_id="auto-"+lang)))
+        assert plan["kind"] == "action" and plan["targets"] == ["light.cucina_principale"], plan
+    print("Fresh Assist discovery and bilingual previews OK")
+    sys.exit(0)
+
 for lang, phrase in (("en", "What time is it?"), ("en", "Turn on the kitchen light"),
                      ("en", "Switch off the cooking area light"), ("en", "What day is it?"),
                      ("it", "Che ore sono?"), ("it", "Accendi cucina"), ("it", "Spegni cucina")):

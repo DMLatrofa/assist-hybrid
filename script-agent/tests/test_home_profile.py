@@ -49,6 +49,45 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
     async def say(self, text, lang="it", session="one", **kwargs):
         return await self.agent.handle(session, text, lang, **kwargs)
 
+    async def test_radiator_hint_is_scoped_and_rechecked(self):
+        for sid, answer, expected in (("confirm", "Sì.", 1), ("cancel", "No.", 0)):
+            self.call.reset_mock()
+            question = await self.agent.handle(sid, "Spende il termosicone dello studio.", "it")
+            self.assertEqual(question.kind, "clarify")
+            self.assertIn("spegnere il riscaldamento in studio", question.text)
+            await self.agent.handle("unrelated", "sì", "it")
+            self.call.assert_not_called()
+            await self.agent.handle(sid, answer, "it")
+            self.assertEqual(self.call.await_count, expected)
+            if expected:
+                self.assertEqual(self.call.await_args.kwargs["target"], {"entity_id": "climate.red"})
+                self.assertEqual(self.call.await_args.kwargs["service_data"], {"hvac_mode": "off"})
+        for sid, dry in (("preview", True), ("changed", False)):
+            await self.agent.handle(sid, "Spendi il termosifone dallo studio", "it", dry_run=dry)
+            if not dry:
+                self.state.configuration_revision += 1
+            await self.agent.handle(sid, "sì", "it")
+        self.call.assert_not_called()
+
+    async def test_partial_audio_requests_confirmation_in_direct_mode(self):
+        from stt import SttRuntime, SttConfig, SttProfile, AudioFormat
+        from italian_stt import Disagreement
+        from vosk_shadow import Observer
+        predict = AsyncMock(return_value=dict(status="outside", text="bagno termosifone studio"))
+        predict.commands = ["spegni termosifone studio"]
+        engine = SimpleNamespace(try_decode=AsyncMock(return_value=Disagreement(
+            ("Spendi il termosifone dallo studio.", ""))))
+        runtime = self.state.stt_runtime = SttRuntime(SttConfig(SttProfile("wyoming")),
+            provider=AsyncMock(), accelerator=engine, observer=Observer(predict), simple_enabled=True)
+        text = await runtime.primary("voice", "token", b"ab"*32000, AudioFormat(), "it", "home",
+                                     revision=self.state.configuration_revision)
+        question = await self.agent.handle("home", text, "it", turn_id="voice", audio_token="token")
+        self.assertIn("spegnere il riscaldamento in studio", question.text)
+        self.call.assert_not_called()
+        await self.agent.handle("home", "sì", "it")
+        self.assertEqual(self.call.await_args.kwargs["target"], {"entity_id": "climate.red"})
+        runtime.provider.assert_not_awaited()
+
     async def test_names_and_modes(self):
         plan = await self.say("Accendi studio e spegni termosifone corridoio")
         self.assertEqual(plan.targets, ("light.desk", "climate.blue"))

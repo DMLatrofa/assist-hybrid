@@ -106,7 +106,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(state.llama_executor.shutdown)
         reply = await ConversationCoordinator(state).handle("phone", "accendi studio", "it")
         self.assertEqual(reply.kind, "accepted")
-        self.assertEqual(reply.text, "Comando accettato.")
+        self.assertEqual(reply.text, "Ricevuto.")
         state.hass.call_service.assert_awaited_once()
 
     async def test_unavailable_chat_does_not_consume_default_executor(self):

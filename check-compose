@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run only against an ephemeral, separately named demo project.
 set -euo pipefail
+export HYBRID_DISCOVERY=false
 export DEMO_WEB_PORT=${DEMO_WEB_PORT:-15016} DEMO_VOICE_PORT=${DEMO_VOICE_PORT:-10516}
 project="hybrid-check-$(date +%s)-$$"
 demo() { docker compose -p "$project" -f compose.demo.yaml "$@"; }
@@ -36,3 +37,8 @@ with TemporaryDirectory() as work:
     assert not (target / 'test-persistence').exists()
     print("Backup and restore OK")
 PY
+# A fresh volume exercises automatic discovery without the script demo seed.
+demo down -v
+export HYBRID_DISCOVERY=true
+demo up --wait --wait-timeout 90 --no-build
+test_demo

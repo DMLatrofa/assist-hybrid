@@ -70,6 +70,15 @@ def install(app, state, apply_candidate):
 
     room_lights_web.install(app, state, body, run, _fetch)
 
+    @app.get("/alias/discovery")
+    def discovery_status():
+        checked = getattr(state, "discovery_checked", None)
+        return jsonify(active=bool(getattr(state, "auto_scripts", False) or
+                                   getattr(state, "home_profile", {}).get("automatic")),
+                       seconds_since_check=int(time.monotonic() - checked) if checked is not None else None,
+                       failures=getattr(state, "discovery_failures", 0),
+                       revision=state.configuration_revision)
+
     @app.route("/alias", methods=["GET"])
     def alias_page():
         rows = []

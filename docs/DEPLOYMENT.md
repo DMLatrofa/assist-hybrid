@@ -20,6 +20,12 @@ Open the single-use address printed on the terminal. It listens only on 127.0.0.
 
 Rerun the installer to edit the standard deployment. It replaces the generated environment file. Do not mix it with a custom secrets directory or hand-maintained environment file. Use `./hybrid stop` before switching voice services so previous containers stop. Running `./hybrid up` recreates the containers and clears in-memory conversations and debug audio. Managed and external setup update the saved local Wyoming endpoint at startup. Skipping provisioning keeps installed models and existing provider choices. Select a different STT entity in HA to bypass the speech pipeline.
 
+### Reference setup
+
+The reference installation uses a six-vCPU Debian VM for Hybrid, a separate Home Assistant instance and an ESPHome desk satellite. The Companion App can use the same Assist pipeline. Parakeet runs two separate passes with four CPU threads. Vosk checks short commands against the local catalog. Wyoming connects the fallback recognizer and Piper. Remote providers are optional. Four threads improved median decoding time on that VM, but high CPU contention can increase latency.
+
+The reference home uses existing Home Assistant scripts for room heating, light groups and timed actions. The public image includes the script adapter and an automatic device profile for other homes. Configure each home's automations and exposure in Home Assistant. Personal device mappings, credentials and voice samples are not included. Alexa is optional and is outside this Docker release.
+
 ## 1. Prepare the host manually
 
 Use a Linux x86-64 host with Docker Engine, Compose v2 with `--wait` support, Bash and OpenSSL. Run as a regular user with access to Docker. The default container limits are four CPUs and 8 GB of memory. Allow additional memory during compilation and several gigabytes of free disk for images and model caches. These settings are a starting point for the reference system.

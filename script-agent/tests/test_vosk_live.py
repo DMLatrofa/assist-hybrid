@@ -236,6 +236,61 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.report["status"] = "outside"
         self.assertEqual(await self.hear(), "Testo libero")
 
+    async def test_partial_radiator_question_requires_matching_session_and_yes(self):
+        for answer in ("sì", "no"):
+            self.state = heating()
+            self.report.update(status="outside", text="bagno termosifone studio")
+            self.engine.try_decode.return_value = Disagreement(
+                ("Spendi il termosifone dallo studio.", ""))
+            self.state.stt_runtime = self.runtime
+            agent = ConversationCoordinator(self.state)
+            plan = await agent.handle("house", await self.hear(), "it", turn_id=self.turn,
+                                      audio_token=self.turn, dry_run=True)
+            self.provider.assert_not_awaited()
+            self.assertEqual(plan.kind, "clarify")
+            self.assertEqual(plan.text, "Vuoi spegnere il riscaldamento in Studio?")
+            self.assertFalse(plan.calls)
+            other = await agent.handle("unrelated", "sì", "it", dry_run=True)
+            self.assertFalse(other.calls)
+            follow = await agent.handle("house", answer, "it", dry_run=True)
+            expected = [{"stanza": "studio", "action": "off"}] if answer == "sì" else []
+            self.assertEqual([c.variables for c in follow.calls], expected)
+            self.state.hass.call_service.assert_not_called()
+
+    async def test_partial_radiator_hint_is_not_a_general_fuzzy_command(self):
+        self.state = heating()
+        self.report.update(status="outside", text="bagno termosifone studio")
+        for text in ("Non spendi il termosifone dallo studio", "Spendi studio",
+                     "Spendi il termosifone dallo studio e cucina", "Spendi il termosifone",
+                     "Spendi il termosifone dello studio?", "Spendi il termosifone dello studio domani",
+                     "Spendi il termosifone della cucina", "Spendi la luce dello studio"):
+            self.engine.try_decode.return_value = Disagreement(("", text))
+            self.assertEqual(await self.hear(), "Testo libero", text)
+        self.report.update(status="candidate", text="accendi cucina")
+        self.engine.try_decode.return_value = Disagreement(("", "Spendi il termosifone dallo studio."))
+        self.assertNotEqual(await self.hear(), "accendi cucina")
+
+    async def test_partial_radiator_hint_never_dispatches_even_with_a_candidate(self):
+        self.state = heating()
+        self.report.update(status="candidate", text="spegni termosifone studio")
+        self.engine.try_decode.return_value = Disagreement(("", "Spendi termosifone studio"))
+        plan = await self.plan(await self.hear())
+        self.assertEqual(plan.kind, "clarify")
+        self.assertFalse(plan.calls)
+        for text in ("non termosifone studio", "termosifone studio helena", "luce studio"):
+            self.report.update(status="outside", text=text)
+            self.assertEqual(await self.hear(), "Testo libero")
+
+    async def test_local_secondary_radiator_error_also_needs_confirmation(self):
+        self.state = heating()
+        self.report.update(status="outside", text="bagno termosifone studio")
+        self.engine.try_decode.return_value = None
+        self.provider.return_value = "Spende il termosicone dello studio."
+        plan = await self.plan(await self.hear())
+        self.assertEqual(plan.kind, "clarify")
+        self.assertIn("spegnere il riscaldamento in Studio", plan.text)
+        self.assertFalse(plan.calls)
+
     async def test_near_miss_requires_exact_second_view(self):
         self.state = heating()
         self.report["text"] = "spegni termosifone studio"

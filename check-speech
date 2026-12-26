@@ -42,7 +42,10 @@ for language, phrase in [('en', 'turn on the kitchen light'), ('it', 'accendi la
     result = decode(audio, language=language)
     report = Engine(data / ('vosk-' + language), language).decode(audio, [phrase])
     print(language, 'Whisper:', text, 'Parakeet:', result, 'Vosk:', report, flush=True)
-    assert text and report.get('phrases') == 1
+    for engine, transcript in (("Whisper", text), ("Parakeet", result), ("Vosk", report.get("text"))):
+        assert isinstance(transcript, str) and transcript.casefold().strip().rstrip(".!") == phrase, (language, engine, transcript)
+    assert report["status"] == "candidate" and report["phrases"] == 1
+    assert (data / ("vosk-" + language) / "simple.enabled").is_file()
 install(data)
 print('Cold install and model reuse OK')
 PY

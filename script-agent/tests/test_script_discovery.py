@@ -1,5 +1,8 @@
 """Keep the script planner and explicit choices when the Assist catalog changes."""
 import copy
+import os
+from pathlib import Path
+import tempfile
 import threading
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -59,6 +62,20 @@ class ScriptDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         action_validation.index_assist(state)
         self.assertNotIn("study", room_lights.inferred(state))
 
+    @patch.dict(os.environ, {}, clear=True)
+    def test_explicit_environment_beats_opt_in_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "providers.json"
+            marker = path.with_name("assist-discovery.enabled")
+            self.assertFalse(auto.enabled(path))
+            marker.touch()
+            self.assertTrue(auto.enabled(path))
+            os.environ["HYBRID_DISCOVERY"] = "false"
+            self.assertFalse(auto.enabled(path))
+            os.environ["HYBRID_DISCOVERY"] = "true"
+            marker.unlink()
+            self.assertTrue(auto.enabled(path))
+
     async def test_background_refresh_does_not_save_or_prune(self):
         state = self.state
         state.hass.get_home_info = AsyncMock(return_value=copy.deepcopy(state.hass_info))
@@ -67,6 +84,7 @@ class ScriptDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         state.hass.get_script_tools = AsyncMock(return_value=tools)
         with patch("alias_admin.apply_candidate") as apply:
             self.assertFalse(await auto.refresh(state))
+            self.assertGreater(state.discovery_checked, 0)
             tools[0].description += " updated"
             self.assertTrue(await auto.refresh(state))
             apply.assert_called_once()
