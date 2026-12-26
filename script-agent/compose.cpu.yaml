@@ -1,7 +1,7 @@
-name: script-agent-rc
+name: assist-hybrid-live
 services:
   script-agent:
-    image: ${SCRIPT_AGENT_CPU_IMAGE:-script-agent:cpu-rc}
+    image: ${SCRIPT_AGENT_CPU_IMAGE:-assist-hybrid:live-cpu}
     build:
       context: .
       target: standalone
@@ -9,7 +9,7 @@ services:
         GGML_NATIVE: "OFF"
         SCRIPT_AGENT_UID: ${SCRIPT_AGENT_UID:-1000}
         SCRIPT_AGENT_GID: ${SCRIPT_AGENT_GID:-1000}
-        SCRIPT_AGENT_WITH_PARAKEET: ${SCRIPT_AGENT_WITH_PARAKEET:-false}
+        SCRIPT_AGENT_WITH_PARAKEET: ${SCRIPT_AGENT_WITH_PARAKEET:-true}
     init: true
     restart: unless-stopped
     stop_grace_period: 30s
@@ -22,9 +22,13 @@ services:
     tmpfs:
       - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
     ports:
-      - "127.0.0.1:${SCRIPT_AGENT_WEB_PORT:-15006}:5000"
-      - "${SCRIPT_AGENT_WYOMING_BIND:-127.0.0.1}:${SCRIPT_AGENT_WYOMING_PORT:-10506}:10500"
+      - "127.0.0.1:${SCRIPT_AGENT_WEB_PORT:-15026}:5000"
+      - "${SCRIPT_AGENT_WYOMING_BIND:-127.0.0.1}:${SCRIPT_AGENT_WYOMING_PORT:-10526}:10500"
     environment:
+      INSTALL_ITALIAN_SPEECH: ${INSTALL_ITALIAN_SPEECH:-false}
+      PIPER_IP: ${PIPER_IP:-}
+      PIPER_PORT: ${PIPER_PORT:-10200}
+      WYOMING_STT: ${WYOMING_STT:-}
       SCRIPT_AGENT_HASS_API: ${SCRIPT_AGENT_HASS_API:?Set the Home Assistant API URL}
       SCRIPT_AGENT_HASS_TOKEN_FILE: /run/secrets/hass_token
       SCRIPT_AGENT_ADMIN_TOKEN_FILE: /run/secrets/admin_token

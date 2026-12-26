@@ -5,6 +5,10 @@ if (( $# > 0 )) && [[ "$1" != -* ]]; then
     exec "$@"
 fi
 
+if [[ "${INSTALL_ITALIAN_SPEECH:-false}" == "true" ]]; then
+    /usr/src/.venv/bin/python /usr/src/provision.py
+fi
+
 args=(
     --uri "${SCRIPT_AGENT_URI}"
     --http-host "${SCRIPT_AGENT_HTTP_HOST}"

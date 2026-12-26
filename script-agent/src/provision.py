@@ -1,0 +1,146 @@
+"""Install verified Italian speech assets at first boot. Never access a home recording."""
+import asyncio
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import tarfile
+import tempfile
+import urllib.request
+from zipfile import ZipFile
+
+import numpy as np
+from italian_stt import MODEL_FILES, verify_model
+from providers import ProviderConfig, _is_lan
+import vosk_worker
+
+PARAKEET = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+            "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+            "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d")
+VOSK = ("https://alphacephei.com/vosk/models/vosk-model-small-it-0.22.zip",
+        "9ec65e75861d1c6c2e457cccd932705340dcdf233f5b239f00733b4de0bf3267")
+WHEEL = ("https://files.pythonhosted.org/packages/fc/ca/83398cfcd557360a3d7b2d732aee1c5f6999f68618d1645f38d53e14c9ff/"
+         "vosk-0.3.45-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.whl",
+         "25e025093c4399d7278f543568ed8cc5460ac3a4bf48c23673ace1e25d26619f")
+
+
+def fetch(spec, path):
+    url, expected = spec
+    print("Downloading", url.rsplit("/", 1)[-1], flush=True)
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(url, timeout=120) as response, path.open("xb") as dest:
+        while chunk := response.read(1024 * 1024):
+            digest.update(chunk)
+            dest.write(chunk)
+            if dest.tell() > 1024**3:
+                raise ValueError("Unexpected archive size")
+    if digest.hexdigest() != expected:
+        raise ValueError("Archive checksum mismatch")
+    return path
+
+
+async def synthesize(host, port, text):
+    from wyoming.audio import AudioChunk, AudioStop
+    from wyoming.client import AsyncTcpClient
+    from wyoming.tts import Synthesize
+
+    frames = bytearray()
+    rate = None
+    async with asyncio.timeout(30), AsyncTcpClient(host, port) as client:
+        await client.write_event(Synthesize(text=text).event())
+        while event := await client.read_event():
+            if AudioStop.is_type(event.type):
+                break
+            if AudioChunk.is_type(event.type):
+                chunk = AudioChunk.from_event(event)
+                if (chunk.channels != 1 or chunk.width != 2 or not 8000 <= chunk.rate <= 48000
+                        or rate not in (None, chunk.rate)):
+                    raise ValueError("Expected mono PCM16")
+                rate = chunk.rate
+                frames.extend(chunk.audio)
+                if len(frames) > 2_000_000:
+                    raise ValueError("Unexpected audio duration")
+    if not frames:
+        raise ValueError("Piper returned no audio")
+    raw = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768
+    if rate == 16000:
+        return raw
+    return np.interp(np.arange(0, len(raw), rate / 16000), np.arange(len(raw)), raw).astype(np.float32)
+
+
+def parakeet(work, target):
+    host = os.environ.get("PIPER_IP", "")
+    if not _is_lan(host):
+        raise ValueError("Set PIPER_IP to a private IPv4 address running Italian Wyoming Piper")
+    with tarfile.open(fetch(PARAKEET, work / "asr.tar.bz2"), "r|bz2") as bundle:
+        for member in bundle:
+            name = Path(member.name).name
+            if name in MODEL_FILES and member.isfile():
+                with bundle.extractfile(member) as src, (target / name).open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+    verify_model(target)
+    for name, phrase in (("ciao-assistente", "Ciao, assistente."), ("italiano", "Ti parlo in italiano.")):
+        pcm = asyncio.run(synthesize(host, int(os.getenv("PIPER_PORT", "10200")), phrase))
+        active = np.flatnonzero(np.abs(pcm) > .01)
+        if not active.size:
+            raise ValueError("Piper returned silence")
+        clip = pcm[:active[-1] + 1400]
+        if not 3200 <= clip.size <= 32000 or not np.isfinite(clip).all() or np.max(np.abs(clip)) > 1:
+            raise ValueError("Invalid introduction")
+        np.save(target / (name + ".npy"), clip, allow_pickle=False)
+    (target / "enabled").touch()
+
+
+def vosk(work, target):
+    with ZipFile(fetch(WHEEL, work / "wheel.zip")) as wheel:
+        (target / "libvosk.so").write_bytes(wheel.read("vosk/libvosk.so"))
+    with ZipFile(fetch(VOSK, work / "it.zip")) as bundle:
+        for member in bundle.infolist():
+            parts = Path(member.filename).parts
+            if not parts or parts[0] != vosk_worker.MODEL or ".." in parts:
+                raise ValueError("Unexpected Vosk archive path")
+            if not member.is_dir():
+                path = target.joinpath(*parts)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with bundle.open(member) as src, path.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+    vosk_worker.verify(target)
+    (target / "simple.enabled").touch()
+
+
+def install(data):
+    import sherpa_onnx  # noqa: F401
+    if platform.machine() != "x86_64":
+        raise RuntimeError("The bundled Vosk installer requires Linux x86-64")
+    cfg = data / "providers.json"
+    initial = {"mode": "local", "tools": {"kind": "gemma"}, "extended_history": True,
+               "stt": {"primary": {"kind": "wyoming", "endpoint": os.getenv("WYOMING_STT", "")}}}
+    existing = cfg.exists()
+    profile = ProviderConfig.parse(json.loads(cfg.read_text()) if existing else initial)
+    if profile.stt.primary.kind != "wyoming":
+        raise ValueError("Set the primary STT to a local Wyoming server before provisioning")
+    for folder, prepare, check in (("parakeet-it", parakeet, verify_model),
+                                    ("vosk-it", vosk, vosk_worker.verify)):
+        dest = data / folder
+        if dest.is_symlink():
+            raise ValueError("Model folder must not be a symlink")
+        if dest.exists():
+            check(dest)
+            continue
+        with tempfile.TemporaryDirectory(dir=data, prefix=".models-") as tmp:
+            stage = Path(tmp) / folder
+            stage.mkdir()
+            prepare(Path(tmp), stage)
+            stage.rename(dest)
+    if not existing:
+        profile.save(cfg)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    with Path("/data/.provision.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        install(Path("/data"))

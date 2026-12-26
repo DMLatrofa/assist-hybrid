@@ -12,3 +12,11 @@ tests
 .env
 .env.*
 *.env
+backups
+data
+**/*.wav
+**/*.onnx
+**/*.npy
+**/*.key
+**/*.pem
+**/*.zip

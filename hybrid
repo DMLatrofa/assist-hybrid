@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Manage only this checkout's CPU deployment. Demo projects use a separate compose file.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/script-agent"
+compose() { docker compose --env-file cpu.env -f compose.cpu.yaml "$@"; }
+case "${1:-}" in
+  init)
+    mkdir -p .deployment
+    chmod 700 .deployment
+    if [[ ! -e cpu.env ]]; then
+      sed -e "s/^SCRIPT_AGENT_UID=.*/SCRIPT_AGENT_UID=$(id -u)/" \
+          -e "s/^SCRIPT_AGENT_GID=.*/SCRIPT_AGENT_GID=$(id -g)/" cpu.env.example > cpu.env
+    fi
+    if [[ ! -e .deployment/admin-token ]]; then openssl rand -hex 32 > .deployment/admin-token; fi
+    if [[ ! -e .deployment/provider-credentials.json ]]; then printf '{}\n' > .deployment/provider-credentials.json; fi
+    if [[ ! -e .deployment/hass-token ]]; then
+      read -rsp "Home Assistant access token (hidden): " token
+      echo
+      [[ -n "$token" ]] || exit 1
+      printf '%s\n' "$token" > .deployment/hass-token
+    fi
+    echo "Edit script-agent/cpu.env before starting the service."
+    ;;
+  up)
+    if grep -q '^SCRIPT_AGENT_HASS_API=http://192.0.2.10:' cpu.env; then
+      echo 'Set SCRIPT_AGENT_HASS_API in script-agent/cpu.env first.' >&2
+      exit 1
+    fi
+    compose up -d --build --wait --wait-timeout 1800
+    ;;
+  status) compose ps ;;
+  stop) compose stop script-agent ;;
+  backup|restore)
+    mkdir -p backups
+    file=${2:-}
+    if [[ "$1" == backup ]]; then
+      file="settings-$(date -u +%Y%m%dT%H%M%SZ).zip"
+    fi
+    [[ "$file" =~ ^[A-Za-z0-9_-]+\.zip$ ]] || { echo 'Expected a ZIP basename in script-agent/backups' >&2; exit 1; }
+    running=$(compose ps -q --status running script-agent)
+    if [[ "$1" == restore ]]; then
+      [[ -z "$running" && -f "backups/$file" ]] || { echo 'Use a fresh, empty project for restore.' >&2; exit 1; }
+    elif [[ -n "$running" ]]; then
+      trap 'compose start script-agent' EXIT
+      compose stop script-agent
+    else
+      [[ -n "$(compose ps -aq script-agent)" ]] || { echo 'No deployment to back up' >&2; exit 1; }
+    fi
+    compose run --rm --no-deps --pull never -T -v "$PWD/backups:/backup" script-agent \
+        /usr/src/.venv/bin/python /usr/src/data_backup.py "$1" /data "/backup/$file"
+    echo "$1 complete — script-agent/backups/$file"
+    ;;
+  *) echo 'Usage: ./hybrid init|up|status|stop|backup|restore [archive.zip]' >&2; exit 2 ;;
+esac
