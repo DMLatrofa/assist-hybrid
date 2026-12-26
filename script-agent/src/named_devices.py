@@ -1,4 +1,5 @@
 """Routes for individual lights and the bathroom fan."""
+from script_bindings import BINDINGS, SECOND, VARIANT
 
 import re
 import unicodedata
@@ -6,13 +7,13 @@ from dataclasses import dataclass
 
 
 _LIGHTS = "script_agent_luci_singole"
-_KITCHEN_LIGHT = "light.cucina_principale"
-_SALON_LIGHT = "light.salone_principale"
-_BEDROOM_LIGHT = "light.camera_principale"
-_BATH_LIGHT = "light.bagno_principale"
-_VERANDA_LIGHT = "light.veranda_principale"
+_KITCHEN_LIGHT = BINDINGS["kitchen"]
+_SALON_LIGHT = BINDINGS["living"]
+_BEDROOM_LIGHT = BINDINGS["bedroom"]
+_BATH_LIGHT = BINDINGS["bathroom"]
+_VERANDA_LIGHT = BINDINGS["veranda"]
 _FLOOR_LAMP = "light.luce_salone"
-_STUDIO_LIGHT = "light.esempio_studio"
+_STUDIO_LIGHT = BINDINGS["office"]
 _SWITCH = "switch.luce_studio"
 _WALL_ENTITIES = {
     _SWITCH, "switch.luce_studio_network_led", "switch.luce_studio_detach_relay",
@@ -20,10 +21,10 @@ _WALL_ENTITIES = {
     "select.luce_studio_external_trigger_mode", "select.luce_studio_power_on_behavior",
     "binary_sensor.luce_studio_opening", "update.luce_studio_firmware",
 }
-_STUDIO_TOOL = "assist_scrivania"
-_HOBBY_LIGHT = "light.esempio_hobby"
-_HOBBY_ROOM = "studio hobby"
-_HOBBY_VARIANT = ("studio", "obby")
+_STUDIO_TOOL = BINDINGS["office_script"]
+_HOBBY_LIGHT = BINDINGS["second_office"]
+_HOBBY_ROOM = SECOND
+_HOBBY_VARIANT = tuple(VARIANT.split())
 _CORRIDOR_GROUP = "light.led_corridoio"
 # A short room command controls one named light or the verified corridor group.
 # The two multi-light areas also contain a floor lamp and a veranda light.
@@ -37,7 +38,7 @@ _MAIN_LIGHTS = {
     "veranda": ("la", "della", "cucina", _VERANDA_LIGHT, "luce veranda"),
     "piantana": ("la", "della", "soggiorno", _FLOOR_LAMP, "luce piantana"),
     "studio": ("lo", "dello", "studio", _STUDIO_LIGHT, "scrivania"),
-    _HOBBY_ROOM: ("lo", "dello", "studio_hobby", _HOBBY_LIGHT, "esempio_hobby"),
+    _HOBBY_ROOM: ("lo", "dello", SECOND.replace(" ", "_"), _HOBBY_LIGHT, BINDINGS["second_label"]),
     "corridoio": ("il", "del", "corridoio", _CORRIDOR_GROUP, "led corridoio"),
 }
 DEVICE_TOOL_TARGETS = {
@@ -58,7 +59,7 @@ _LOCATIVES = {"in", "nel", "nello", "nella"}
 _LAMP_NOUNS = {"luce", "lampada", "lampadina"}
 _AUXILIARY_DOMAINS = {"binary_sensor", "button", "event", "number", "select", "sensor", "update"}
 _CONFIG_SWITCH = re.compile(r"_(?:network_led|detach_relay|turbo_mode)(?:_\d+)?$")
-_CORRIDOR_MEMBERS = {"light.corridoio_a", "light.corridoio_b"}
+_CORRIDOR_MEMBERS = {BINDINGS["hall_a"], BINDINGS["hall_b"]}
 
 
 def locative_light_room(phrase):
@@ -188,7 +189,7 @@ def _safe_alias(state, target, ids):
             exposed = info.entities[other]
             # The kitchen light and its one exposed backing switch have
             # the same HA device and name. Only the light can be selected.
-            backing_switch = (target == _KITCHEN_LIGHT and other == "switch.interruttore_cucina"
+            backing_switch = (target == _KITCHEN_LIGHT and other == BINDINGS["kitchen_relay"]
                               and entity.platform == "switch_as_x"
                               and exposed.platform == extra.platform == "zha")
             if ((not backing_switch and extra.domain not in {"sensor", "binary_sensor"})

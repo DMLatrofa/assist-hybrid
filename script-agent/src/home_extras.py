@@ -1,4 +1,5 @@
 """Local Italian routes for exposed room sensors, shopping and the kitchen LED."""
+from script_bindings import BINDINGS, SECOND
 
 import asyncio
 import re
@@ -13,7 +14,7 @@ import status_queries
 
 from hass_api import HomeAssistantError, ServiceDispatchError
 
-LED_ENTITY = "switch.led_cucina"
+LED_ENTITY = BINDINGS["kitchen_led"]
 SHOPPING_ENTITY = "todo.lista_della_spesa"
 
 
@@ -25,8 +26,8 @@ class SensorRoute:
 
 
 _ROOMS = (
-    ("studio", "termometro_studio", "nello Studio", ("studio",)),
-    ("studio_hobby", "termometro_hobby", "nello Studio Hobby", ("studio hobby",)),
+    ("studio", BINDINGS["office_sensor"], "nello Studio", ("studio",)),
+    (SECOND.replace(" ", "_"), BINDINGS["second_sensor"], "nello " + SECOND.title(), (SECOND,)),
     ("soggiorno", "termometro_salone", "in soggiorno", ("soggiorno", "salone", "sala")),
     ("bagno", "termometro_bagno", "in bagno", ("bagno",)),
     ("camera_da_letto", "termostato_camera_da_letto", "in camera da letto",

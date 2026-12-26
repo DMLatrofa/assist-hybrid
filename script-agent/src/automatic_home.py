@@ -10,6 +10,7 @@ import time
 import re
 
 import home_profile as hp
+import script_bindings
 
 FILE = "assist-exceptions.json"
 LOG = logging.getLogger(__name__)
@@ -205,7 +206,8 @@ def configure(state, path, *, script_only=False):
               or state.overrides.room_lights
               or (getattr(state, "overrides_path", None) and state.overrides_path.exists()
                   and any(t.name.startswith("script_agent_") and t.exposed for t in state.all_tools)))
-    if script_only or marker.exists() or (not file.exists() and legacy):
+    if (script_only or marker.exists()
+            or (not file.exists() and (legacy or script_bindings.BINDINGS is not script_bindings.DEFAULTS))):
         if not marker.exists():
             hp.write_json(marker, {"scripts": True})
         state.auto_scripts = True

@@ -1,0 +1,21 @@
+{
+  "kitchen": "light.cucina_principale",
+  "living": "light.salone_principale",
+  "bedroom": "light.camera_principale",
+  "bathroom": "light.bagno_principale",
+  "veranda": "light.veranda_principale",
+  "outside": "light.ingresso_esterno",
+  "office": "light.esempio_studio",
+  "second_office": "light.esempio_hobby",
+  "hall_a": "light.corridoio_a",
+  "hall_b": "light.corridoio_b",
+  "kitchen_relay": "switch.interruttore_cucina",
+  "kitchen_led": "switch.led_cucina",
+  "office_script": "assist_scrivania",
+  "office_sensor": "termometro_studio",
+  "second_sensor": "termometro_hobby",
+  "second_label": "esempio_hobby",
+  "second_name": "hobby",
+  "second_variant": "obby",
+  "second_short": "obi"
+}

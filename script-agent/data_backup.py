@@ -13,6 +13,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 from zlib import error as ZlibError
 
 import automatic_home
+import script_bindings
 import home_profile
 from alias_admin import KINDS
 from instructions import LIMIT, MAX_SKILLS, NAME
@@ -21,7 +22,8 @@ from providers import ProviderConfig
 
 FORMAT = b"script-agent-settings-v1"
 MAX_ARCHIVE = 8 * 1024 * 1024
-TOP_LEVEL = {"assist-script-routing.json": 128, automatic_home.FILE: home_profile.LIMIT, home_profile.FILE: home_profile.LIMIT, "providers.json": 65536, "alias-chat.json": 65536, "overrides.yaml": 4194304}
+TOP_LEVEL = {script_bindings.FILE: script_bindings.LIMIT,
+             "assist-script-routing.json": 128, automatic_home.FILE: home_profile.LIMIT, home_profile.FILE: home_profile.LIMIT, "providers.json": 65536, "alias-chat.json": 65536, "overrides.yaml": 4194304}
 POLICY = "alias-chat.json"
 
 
@@ -90,6 +92,8 @@ def read_settings(directory):
 
 
 def safe_settings(files):
+    if script_bindings.FILE in files:
+        script_bindings.parse(files[script_bindings.FILE])
     if "assist-script-routing.json" in files and json.loads(files["assist-script-routing.json"]) != {"scripts": True}:
         raise ValueError("Invalid script routing marker.")
     if automatic_home.FILE in files:

@@ -18,6 +18,7 @@ from alias_language import is_alias_request, safe_alias
 import voice_aliases as va
 from diagnostics import measure, trace_turn
 from fast_intents import LightFastPath, is_light_reference, light_repetition
+from script_bindings import VARIANT
 from named_devices import _CORRIDOR_GROUP, _CORRIDOR_MEMBERS, _MAIN_LIGHTS
 import room_lights
 import english_commands
@@ -1612,7 +1613,7 @@ class ConversationCoordinator:
                     command = light[1] + " " + text.strip()
                     label = re.sub(r"^(?:il|lo|la|in)\s+", "", text.strip().casefold()).rstrip(".!")
                     configured, route = room_lights.match(catalog, command)
-                    if configured or label in _MAIN_LIGHTS or label == "studio obby":
+                    if configured or label in _MAIN_LIGHTS or label == VARIANT:
                         match = self.light_path.recognize(catalog, command, language)
                         if not match or not match.target.startswith("light.") or (configured and not route):
                             room_plan = _clarification_conflict()

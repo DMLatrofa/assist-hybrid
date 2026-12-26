@@ -1,4 +1,5 @@
 """Local room preferences. A spoken shortcut never grants access to a device."""
+from script_bindings import BINDINGS, SECOND
 import copy
 from dataclasses import replace
 import re
@@ -11,7 +12,7 @@ from named_devices import (_MAIN_LIGHTS, _FLOOR_LAMP, _VERANDA_LIGHT, _STUDIO_LI
                            _HOBBY_LIGHT, _main_light_request, locative_light_conflicts,
                            locative_light_room)
 
-_OUTSIDE = "light.ingresso_esterno"
+_OUTSIDE = BINDINGS["outside"]
 # Veranda and floor lamp keep their own explicit commands, even when selected
 # as the primary lamp of their respective rooms.
 _SECONDARY = {_VERANDA_LIGHT, _FLOOR_LAMP}
@@ -215,7 +216,7 @@ def _options(state, area, catalog):
         if entity.area_id != area or entity.domain != "light":
             continue
         if _route(state, area, key, "accendi", catalog, ""):
-            label = {_STUDIO_LIGHT: "Scrivania", _HOBBY_LIGHT: "Lampadina Studio Hobby"}.get(key, entity.name)
+            label = {_STUDIO_LIGHT: "Scrivania", _HOBBY_LIGHT: "Lampadina " + SECOND.title()}.get(key, entity.name)
             options.append({"id": key, "name": label})
     return sorted(options, key=lambda x: (x["name"].casefold(), x["id"]))
 

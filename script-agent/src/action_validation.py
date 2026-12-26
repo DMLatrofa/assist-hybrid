@@ -16,6 +16,7 @@ from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass, replace
 
+from script_bindings import BINDINGS
 from named_devices import (DEVICE_TOOL_TARGETS, _CORRIDOR_GROUP, _LIGHTS, _STUDIO_TOOL, has_named_device_routes,
                            named_device_request)
 from tool_mapping import _valid_value, map_tool_call, required_fields
@@ -400,7 +401,7 @@ def direct_light_request(state, text):
                 or (tokens[1],) in catalog_aliases(state)):
             return True, None
         _, route = direct_light_request(state, f"{tokens[0]} luce fuori")
-        if not route or route.area != "luce_fuori" or route.light != "light.ingresso_esterno":
+        if not route or route.area != "luce_fuori" or route.light != BINDINGS["outside"]:
             return True, None
         return True, route
     start = 2 if tokens[1] == "la" else 1
@@ -874,7 +875,7 @@ def validate_proposals(state, text, proposals, satellite=None, *, interpreted_hs
         name, args = proposals[0]
         call = map_tool_call(state.tools[name], args, None, state.geometry)
         if (not call.can_run or call.unresolved or call.ambiguous
-                or call.variables != {**args, "target": "light.esempio_studio"}):
+                or call.variables != {**args, "target": BINDINGS["office"]}):
             return [], ["invalid-studio-color"]
         return [call], []
     white = studio_white.preset(text)

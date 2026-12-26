@@ -1,4 +1,5 @@
 """Italian compound commands. Resolve and describe the complete, validated action list."""
+from script_bindings import SECOND
 import asyncio
 import re
 
@@ -16,7 +17,7 @@ _JOIN = re.compile(
 )
 _LIGHTS = {target: f"la luce {prep} {name}"
            for name, (_, prep, _, target, _) in _MAIN_LIGHTS.items() if name != "soggiorno"}
-_LIGHTS.update({_STUDIO_LIGHT: "la luce dello Studio", _HOBBY_LIGHT: "la luce dello Studio Hobby",
+_LIGHTS.update({_STUDIO_LIGHT: "la luce dello Studio", _HOBBY_LIGHT: "la luce dello " + SECOND.title(),
                 _CORRIDOR_GROUP: "le luci del corridoio"})
 _WHITE = {2700: "bianco caldo", 4000: "bianco neutro", 6500: "bianco freddo"}
 _HEAT_ONLY = re.compile(r"(?:accendi|spegni|attiva|disattiva) (?:il )?(?:riscaldamento|termosifone)")

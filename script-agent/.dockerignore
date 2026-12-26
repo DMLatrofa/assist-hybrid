@@ -21,3 +21,5 @@ data
 **/*.key
 **/*.pem
 **/*.zip
+
+**/script-bindings.json

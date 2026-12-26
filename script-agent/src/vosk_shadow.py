@@ -1,4 +1,5 @@
 """Isolated Vosk worker, opt-in short command arbitration and debug observation."""
+from script_bindings import BINDINGS, SECOND, SHORT, VARIANT
 import asyncio
 import json
 from pathlib import Path
@@ -28,8 +29,8 @@ def short_form(text):
 def _supports(command, reading, commands):
     """Only whole phrases. Extra numbers, negations, clauses or qualifiers must survive."""
     reading = _normalized(reading)
-    if command in ("accendi studio hobby", "spegni studio hobby") and re.fullmatch(
-            r"(?:accendi|spegni),? (?:in )?studio,? h?obby", reading):
+    if command in ("accendi " + SECOND, "spegni " + SECOND) and re.fullmatch(
+            rf"(?:accendi|spegni),? (?:in )?studio,? (?:{BINDINGS['second_name']}|{BINDINGS['second_variant']})", reading):
         reading = reading.replace(",", "")
     if reading == command:
         return True
@@ -41,11 +42,11 @@ def _supports(command, reading, commands):
     if not command.startswith(verb + " "):
         return False
     rest = re.sub(r"^(?:il |lo |la |in )", "", rest)
-    if rest == "studio obby" or (rest == "studio obi" and verb+" "+rest not in commands):
-        rest = "studio hobby"
+    if rest == VARIANT or (rest == SHORT and verb+" "+rest not in commands):
+        rest = SECOND
     if command == verb + " " + rest:
         return True
-    if command == verb + " studio obby" and rest == "studio hobby":
+    if command == verb + " " + VARIANT and rest == SECOND:
         return True
     # Known Italian ASR errors can corroborate an explicit radiator command,
     # never supply a missing room or turn a light into a heating request.
@@ -109,7 +110,7 @@ def vocabulary(state, language="it"):
     if language == "en":
         from english_commands import vocabulary as english_vocabulary
         return english_vocabulary(state, LightFastPath())
-    lights = set(_MAIN_LIGHTS) | {"fuori", "esterno", "studio obby"}
+    lights = set(_MAIN_LIGHTS) | {"fuori", "esterno", VARIANT}
     for entry in getattr(getattr(state, "overrides", None), "room_lights", {}).values():
         lights.update(entry.get("aliases", []))
     for tool in state.tools.values():
@@ -195,7 +196,8 @@ class Decoder:
                     sys.executable, "-I", "-B", str(Path(__file__).with_name("vosk_worker.py")),
                     str(self.directory.resolve()), self.language, stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-                    env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"})
+                    env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1",
+                         "VOSK_ROOM_VARIANT": BINDINGS["second_variant"]})
             proc = self.process
             proc.stdin.write(json.dumps([len(audio), self.commands]).encode()+b"\n"+audio)
             await proc.stdin.drain()

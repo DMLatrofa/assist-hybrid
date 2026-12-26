@@ -3,6 +3,7 @@
 ## 1.1.0
 
 - Discover supported Assist entities, rooms and aliases at startup and refresh the catalog in the background. Keep existing manual profiles and script routing.
+- Load and back up private bindings for the reference script adapter without rebuilding.
 - Configure exceptions under My home. The prebuilt image supports discovery and source builds remain available.
 - Use four CPU threads for the two Parakeet passes. Give a brief acknowledgment for simple light commands and keep detailed results for multiple actions.
 - Ask for confirmation of a narrowly misheard Italian radiator request. Validate the same target again before sending a command.

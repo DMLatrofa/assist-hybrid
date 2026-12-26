@@ -1,4 +1,5 @@
 """Absolute Italian brightness requests for individual lamps and the pinned LED group."""
+from script_bindings import SECOND
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -9,9 +10,9 @@ from named_devices import (_CORRIDOR_GROUP, _CORRIDOR_MEMBERS, _FLOOR_LAMP, _HOB
 from tool_mapping import map_tool_call
 
 SCRIPT = "script_agent_intensita_luci"
-_NAMES = {_STUDIO_LIGHT: "studio", _HOBBY_LIGHT: "studio hobby",
+_NAMES = {_STUDIO_LIGHT: "studio", _HOBBY_LIGHT: SECOND,
           _FLOOR_LAMP: "piantana", _CORRIDOR_GROUP: "corridoio"}
-_LABELS = {"studio": "luce dello Studio", "studio hobby": "luce dello Studio Hobby",
+_LABELS = {"studio": "luce dello Studio", SECOND: "luce dello " + SECOND.title(),
            "scrivania": "scrivania", "piantana": "piantana", "corridoio": "luce del corridoio"}
 _PERCENT = re.compile(r"%|\b(?:per ?cento|percent(?:age)?)\b")
 _LEVEL = re.compile(r"(?:^|,? )(?P<absolute>(?:al|allo|a) |all['’] ?)?"
@@ -26,7 +27,7 @@ _REFERENCE = re.compile(r"(?:(?:e|ora|adesso) )?(?:mettila|portala|abbassala|alz
                         r"(?:la |l['’] ?)?(?:luminosit[àa]|intensit[àa]))?")
 _LAMP = re.compile(r"(?:(?:la|il|lo) )?(?:(?:luce|lampada|lampadina) "
                    r"(?:(?:di|della|dello|del|in|nello|nel) )?)?"
-                   r"(?P<name>studio(?: hobby)?|scrivania|piantana|corridoio)")
+                   rf"(?P<name>studio|{re.escape(SECOND)}|scrivania|piantana|corridoio)")
 _LEDS = re.compile(r"(?:(?:il |i )?led|(?:le )?luci) (?:(?:del|in|nel) )?corridoio")
 
 

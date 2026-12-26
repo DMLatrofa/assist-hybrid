@@ -1,11 +1,12 @@
 """Contract of the optional room helper scripts. No raw climate or global control."""
+from script_bindings import SECOND
 import math
 import re
 
 SETPOINT = "script_agent_temperatura_ambiente"
 CONTROL = "script_agent_controllo_ambiente"
 HEATING_TOOLS = frozenset({SETPOINT, CONTROL})
-ROOMS = frozenset({"studio", "studio_hobby", "soggiorno", "bagno", "camera_da_letto", "corridoio"})
+ROOMS = frozenset({"studio", SECOND.replace(" ", "_"), "soggiorno", "bagno", "camera_da_letto", "corridoio"})
 _ROOM_SYNONYMS = {"salone": "soggiorno", "camera": "camera_da_letto"}
 _CONTROL = re.compile(
     r"(?P<verb>accendi|spegni|attiva|disattiva) (?:il )?(?:riscaldamento|termosifone) "
