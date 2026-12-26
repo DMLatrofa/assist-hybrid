@@ -97,7 +97,7 @@ async def demo():
     sys.argv = ["demo", "--llama-state", str(data / "state.bin"), "--uri", os.environ.get("SCRIPT_AGENT_URI", "tcp://127.0.0.1:10506"),
                 "--http-host", os.environ.get("SCRIPT_AGENT_HTTP_HOST", "127.0.0.1"),
                 "--http-port", os.environ.get("SCRIPT_AGENT_HTTP_PORT", "15006"),
-                "--hass-api", "http://127.0.0.1:18123/api", "--provider-config", str(providers),
+                "--hass-api", "http://127.0.0.1:18123/api", "--provider-config", str(data / "providers.json"),
                 "--instructions-dir", str(data / "instructions"), "--overrides", str(data / "overrides.yaml")]
     try:
         await app.main()
