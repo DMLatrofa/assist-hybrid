@@ -161,7 +161,7 @@ def _clips(directory, language):
     return clips
 
 
-def _build_decoder(directory, languages=("it",)):
+def _build_decoder(directory, languages=("it",), *, prompt_dir=None):
     import numpy as np
     import sherpa_onnx
 
@@ -169,7 +169,7 @@ def _build_decoder(directory, languages=("it",)):
     clips = {}
     for language in languages:
         try:
-            clips[language] = _clips(directory, language)
+            clips[language] = _clips(prompt_dir or directory, language)
         except (ValueError, OSError, EOFError):
             _LOGGER.warning("Invalid %s speech prompts, using Wyoming for this language", language)
     if not clips:

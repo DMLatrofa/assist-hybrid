@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 ROLES = ("chat", "chat_fallback", "tools", "stt_primary", "stt_fallback")
-IMAGE = "ghcr.io/dmlatrofa/assist-hybrid:v1.1.0"
+IMAGE = "ghcr.io/dmlatrofa/assist-hybrid:v1.1.1"
 
 
 def settings(root):

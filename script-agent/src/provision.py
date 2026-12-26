@@ -15,7 +15,7 @@ import urllib.request
 from zipfile import ZipFile
 
 import numpy as np
-from italian_stt import MODEL_FILES, PROMPTS, model_dir, verify_model
+from italian_stt import MODEL_FILES, PROMPTS, _build_decoder, model_dir, verify_model
 from providers import ProviderConfig, _is_lan
 import vosk_worker
 
@@ -85,7 +85,7 @@ def parakeet(work, target):
     verify_model(target)
 
 
-def prompts(target, language):
+def prompts(target, language, model):
     prefix = "PIPER_EN" if language == "en" else "PIPER"
     host = os.environ.get(prefix + "_IP", "")
     if host == "piper-" + language and os.getenv("HYBRID_SPEECH_MODE") == "managed":
@@ -104,6 +104,39 @@ def prompts(target, language):
     if not _is_lan(host):
         raise ValueError(f"Set {prefix}_IP to a private IP running {language} Wyoming Piper")
     port = int(os.getenv(prefix + "_PORT", "10200"))
+    if os.getenv("HYBRID_SPEECH_MODE") == "managed":
+        calibrate(target, language, model, host, port)
+    else:
+        write_prompts(target, language, host, port)
+
+
+def calibrate(target, language, model, host, port):
+    """Check a new pair with independent synthetic speech before it enters the volume."""
+    phrase = {"it": "accendi la luce della cucina", "en": "turn on the kitchen light"}[language]
+    samples = []
+    for _ in range(4):
+        signal = asyncio.run(synthesize(host, port, phrase))
+        samples.append((signal.clip(-1, .9999) * 32768).astype("<i2").tobytes())
+
+    # Piper output varies on each synthesis. Never retry a household request or
+    # accept one decoder view by itself. Only the two introductions are saved.
+    for attempt in range(1, 7):
+        write_prompts(target, language, host, port)
+        decode = _build_decoder(model, (language,), prompt_dir=target)
+        try:
+            for audio in samples:
+                result = decode(audio, language=language)
+                if not isinstance(result, str) or result.casefold().strip().rstrip(".!") != phrase:
+                    break
+            else:
+                print(f"Verified {language} speech prompts on attempt {attempt}", flush=True)
+                return
+        finally:
+            del decode
+    raise ValueError(f"Unable to validate {language} speech prompts. Check Piper and retry setup.")
+
+
+def write_prompts(target, language, host, port):
     for name, phrase in PROMPTS[language]:
         pcm = asyncio.run(synthesize(host, port, phrase))
         active = np.flatnonzero(np.abs(pcm) > .01)
@@ -174,7 +207,7 @@ def install(data, languages=None):
         flag = root / ("enabled" if lang == "it" else "en.enabled")
         if not flag.is_file() or not all((root / (stem + ".npy")).is_file() for stem, _ in PROMPTS[lang]):
             with tempfile.TemporaryDirectory(dir=data, prefix=".prompts-") as tmp:
-                prompts(Path(tmp), lang)
+                prompts(Path(tmp), lang, root)
                 for stem, _ in PROMPTS[lang]:
                     name = stem + ".npy"
                     (Path(tmp) / name).replace(root / name)

@@ -1,6 +1,10 @@
 # Assist Hybrid
 
-## 1.1.0
+## 1.1.1
+
+- Validate newly generated managed Piper introductions against four local synthetic utterances per language before saving. Keep installed introductions and external Piper setups unchanged.
+
+## 1.1.0 (unreleased)
 
 - Discover supported Assist entities, rooms and aliases at startup and refresh the catalog in the background. Keep existing manual profiles and script routing.
 - Load and back up private bindings for the reference script adapter without rebuilding.

@@ -29,14 +29,14 @@ case "${1:-}" in
       exit 1
     fi
     options=(--build)
-    if grep -qx 'SCRIPT_AGENT_CPU_IMAGE=ghcr.io/dmlatrofa/assist-hybrid:v1.1.0' cpu.env; then
-      image=ghcr.io/dmlatrofa/assist-hybrid:v1.1.0
+    if grep -qx 'SCRIPT_AGENT_CPU_IMAGE=ghcr.io/dmlatrofa/assist-hybrid:v1.1.1' cpu.env; then
+      image=ghcr.io/dmlatrofa/assist-hybrid:v1.1.1
       if ! docker image inspect "$image" >/dev/null 2>&1 && ! docker pull "$image"; then
         echo 'Registry unavailable. Trying the verified GitHub release archive.'
         work=$(mktemp -d)
         (
           cd "$work"
-          base=https://github.com/DMLatrofa/assist-hybrid/releases/download/v1.1.0
+          base=https://github.com/DMLatrofa/assist-hybrid/releases/download/v1.1.1
           archive=assist-hybrid-linux-amd64.tar.gz
           curl --proto '=https' --proto-redir '=https' -fsSL "$base/SHA256SUMS" -o SHA256SUMS
           curl --proto '=https' --proto-redir '=https' -fsSL "$base/$archive" -o "$archive"
