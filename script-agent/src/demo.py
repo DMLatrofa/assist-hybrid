@@ -59,6 +59,28 @@ async def fixed_clock(_):
     return web.Response(text="2026-01-15T12:34:00+01:00")
 
 
+def seed(data, host):
+    providers = data / "providers.json"
+    if not providers.exists():
+        providers.write_text(json.dumps({"mode": "local", "tools": {
+            "kind": "local", "model": "demo", "endpoint": f"http://{host}:18123/v1"}}))
+    overrides = data / "overrides.yaml"
+    if not overrides.exists():
+        name = SCRIPT.split(".")[1]
+        overrides.write_text(json.dumps({"room_lights": {
+            "cucina": {"target": LIGHT, "aliases": ["cucina", "kitchen"]}}, "scripts": {
+            "domains": {name: ["light"]},
+            "actions": {name: {v: {"action": v} for v in ("on", "off")}}}}))
+
+
+def fixture():
+    fake = web.Application()
+    fake.router.add_get("/api/websocket", websocket)
+    fake.router.add_post("/api/template", fixed_clock)
+    fake.router.add_post("/v1/chat/completions", mock_model)
+    return fake
+
+
 async def demo():
     os.umask(0o077)
     data = Path(os.environ.get("DEMO_DIR", "/data"))
@@ -67,21 +89,8 @@ async def demo():
         token.write_text(secrets.token_hex(32))
     os.environ["SCRIPT_AGENT_ADMIN_TOKEN_FILE"] = str(token)
     os.environ["SCRIPT_AGENT_HASS_TOKEN"] = "mock-only"
-    providers = data / "providers.json"
-    if not providers.exists():
-        providers.write_text(json.dumps({"mode": "local", "tools": {
-            "kind": "local", "model": "demo", "endpoint": "http://127.0.0.1:18123/v1"}}))
-    overrides = data / "overrides.yaml"
-    if not overrides.exists():
-        name = SCRIPT.split(".")[1]
-        overrides.write_text(json.dumps({"room_lights": {
-            "cucina": {"target": LIGHT, "aliases": ["cucina", "kitchen"]}}, "scripts": {
-            "domains": {name: ["light"]},
-            "actions": {name: {v: {"action": v} for v in ("on", "off")}}}}))
-    fake = web.Application()
-    fake.router.add_get("/api/websocket", websocket)
-    fake.router.add_post("/api/template", fixed_clock)
-    fake.router.add_post("/v1/chat/completions", mock_model)
+    seed(data, "127.0.0.1")
+    fake = fixture()
     runner = web.AppRunner(fake, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", 18123).start()

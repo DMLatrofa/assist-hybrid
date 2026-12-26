@@ -36,3 +36,7 @@ jobs:
         env:
           SCRIPT_AGENT_CPU_IMAGE: assist-hybrid:ci
         run: ./check-compose
+      - name: Check standalone entrypoint and deployment CLI with a simulated home
+        env:
+          SCRIPT_AGENT_CPU_IMAGE: assist-hybrid:ci
+        run: ./check-standalone
