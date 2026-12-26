@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Script Agent - Diagnostics{% endblock %}
+{% block title %}Assist Hybrid - Diagnostics{% endblock %}
 {% block heading %}Diagnostics{% endblock %}
 {% block content %}
 {% include "audio_debug.html" %}
 <p><a href="{{ url_for('diagnostics_json') }}" download="script-agent-diagnostics.json">Download JSON</a></p>
 {% if enabled %}
 <details class="card" id="hybrid-timings">
-  <summary>Script Agent Hybrid · Assist timings</summary>
+  <summary>Assist Hybrid · Assist timings</summary>
   <p>Last 10 runs in Home Assistant, newest first. STT starts at voice detection end.
      Total ends at the TTS event. Phone playback, network buffering and silence detection are excluded.</p>
   <button type="button" id="read-timings">Read timings from Home Assistant</button>

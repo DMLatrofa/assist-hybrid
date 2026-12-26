@@ -1,17 +1,15 @@
-<section class="card card-body" lang="it" id="voice-lab">
-  <h2>Debug vocale <span class="tag" id="voice-state">Verifica…</span></h2>
+<section class="card card-body" lang="en" id="voice-lab">
+  <h2>Voice debugging <span class="tag" id="voice-state">Checking…</span></h2>
   <p id="voice-mode" class="muted"></p>
-  <p>Conserva in memoria le ultime 100 richieste vocali ricevute da Hybrid, incluse le voci di altre
-    persone e i tentativi senza testo. Avvisa chi usa Assist prima di iniziare.</p>
-  <p class="muted">Dopo 24 ore, allo stop o al riavvio tutto viene cancellato. Il debug non invia
-    audio a servizi esterni. Le impostazioni del fallback restano invariate.</p>
+  <p>Keeps the last 100 Hybrid voice requests in memory, including other speakers and attempts with no recognized text. Tell everyone using Assist before starting.</p>
+  <p class="muted">Samples expire after 24 hours and are erased on stop or restart. Debugging does not upload audio. Real commands still use the configured fallback.</p>
   <div class="voice-actions">
-    <button id="voice-trial" type="button" hidden>Prova senza azioni · 10 min</button>
-    <button id="voice-end" type="button" hidden>Termina prova e ripristina i comandi</button>
-    <button id="voice-start" class="secondary" type="button" hidden>Debug con comandi reali · 24 ore</button>
-    <button id="voice-stop" type="button" hidden>Disattiva e cancella tutto</button>
-    <button id="voice-refresh" class="secondary" type="button">Aggiorna</button>
-    <button id="voice-check" class="secondary" type="button" hidden>Verifica Vosk con silenzio sintetico</button>
+    <button id="voice-trial" type="button" hidden>Test without actions · 10 minutes</button>
+    <button id="voice-end" type="button" hidden>End trial and resume live commands</button>
+    <button id="voice-start" class="secondary" type="button" hidden>Debug with live commands · 24 hours</button>
+    <button id="voice-stop" type="button" hidden>Stop and erase all samples</button>
+    <button id="voice-refresh" class="secondary" type="button">Refresh</button>
+    <button id="voice-check" class="secondary" type="button" hidden>Check Vosk with synthetic silence</button>
   </div>
   <p id="voice-notice" class="warn" hidden></p>
   <p role="status" id="voice-message"></p>
@@ -19,34 +17,30 @@
     <p id="voice-score"></p>
     <p id="voice-paired" hidden></p>
     <div id="voice-breakdown" class="muted"></div>
-    <p class="muted">Valuta solo la tua voce. Ascolta e scrivi la frase esatta, anche se coincide con
-      la trascrizione. Il confronto ignora maiuscole e punteggiatura. Una trascrizione mancante
-      o discordante conta come frase persa. Le correzioni servono solo alla misurazione.</p>
-    <label for="voice-select">Richiesta da ascoltare</label>
+    <p class="muted">Review only your own voice. Enter what you said even when it matches the transcript. Scoring ignores case and punctuation. Missing or conflicting results count as misses. Corrections are for measurement only.</p>
+    <label for="voice-select">Select a recording</label>
     <select id="voice-select"></select>
-    <label><input id="voice-boost" type="checkbox"> Amplifica solo l’ascolto (fino a 16×)</label>
-    <audio controls preload="none" id="voice-player" aria-label="Registrazione selezionata"></audio>
+    <label><input id="voice-boost" type="checkbox"> Boost playback only (up to 16×)</label>
+    <audio controls preload="none" id="voice-player" aria-label="Selected recording"></audio>
     <p id="voice-heard"></p>
     <p id="voice-shadow" hidden></p>
     <p class="muted" id="voice-result"></p>
     <form id="voice-form" autocomplete="off">
-      <label for="voice-reference">Cosa hai detto?</label>
+      <label for="voice-reference">What did you say?</label>
       <input id="voice-reference" type="text" maxlength="400" spellcheck="false"
-             placeholder="Es. Spegni studio">
+             placeholder="Example: Turn off the office light">
       <div class="voice-actions">
-        <button type="submit">Salva esempio</button>
-        <button id="voice-exact" type="button" class="secondary">Trascrizione corretta</button>
-        <button id="voice-delete" type="button" class="secondary">Elimina richiesta</button>
+        <button type="submit">Save reference</button>
+        <button id="voice-exact" type="button" class="secondary">Transcript is correct</button>
+        <button id="voice-delete" type="button" class="secondary">Delete recording</button>
       </div>
     </form>
-    <h3>Confronto locale con Parakeet</h3>
-    <p class="muted">Confronta le registrazioni valutate da 0,25 a 15 secondi quando nessuno sta
-      usando Assist. Ogni prova usa lo stesso riconoscitore della casa. Nessun comando, invio
-      a servizi esterni o modifica delle impostazioni.</p>
+    <h3>Local Parakeet comparison</h3>
+    <p class="muted">Compare labeled samples lasting 0.25 to 15 seconds while Assist is idle. This uses the shared recognizer without sending commands, calling external services or changing settings.</p>
     <div class="voice-actions">
-      <button id="voice-compare" type="button">Prova questo esempio</button>
-      <button id="voice-compare-all" type="button" class="secondary">Confronta tutti</button>
-      <button id="voice-cancel" type="button" hidden>Interrompi confronto</button>
+      <button id="voice-compare" type="button">Test sample</button>
+      <button id="voice-compare-all" type="button" class="secondary">Compare all</button>
+      <button id="voice-cancel" type="button" hidden>Stop comparison</button>
     </div>
     <p role="status" id="voice-progress"></p>
     <div id="voice-comparison"></div>
@@ -71,12 +65,12 @@ document.addEventListener("DOMContentLoaded", () => {
   const el = key => document.getElementById("voice-" + key);
   const api = {{ url_for('audio_debug')|tojson }};
   const select = el("select"), player = el("player"), ref = el("reference");
-  const status = {ok:"Trascritta", disagreement:"Letture discordanti",
-                  no_speech:"Nessun testo", error:"Errore STT"};
-  const outcomes = {accepted:"Comando accettato", clarify:"Chiarimento richiesto",
-                    reply:"Risposta", error:"Errore", ignored:"Ignorata"};
+  const status = {ok:"Transcribed", disagreement:"Conflicting readings",
+                  no_speech:"No text", error:"STT error"};
+  const outcomes = {accepted:"Command accepted", clarify:"Clarification requested",
+                    reply:"Response", error:"Error", ignored:"Ignored"};
   let items = [], timer, countdown, busy = false;
-  const profiles = {raw:"Originale", gain:"Amplificazione", live:"Profilo attivo"};
+  const profiles = {raw:"Original", gain:"Gain", live:"Active profile"};
   const eligible = item => item && item.words && item.duration_ms >= 250 && item.duration_ms <= 15000;
   let comparison = null;
   function add(parent, tag, text) {
@@ -102,7 +96,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const table = add(add(root, "div", ""), "table", "");
     table.parentElement.className = "table-scroll";
     const head = table.createTHead().insertRow();
-    for (const title of ["Profilo", "Esatte", "Errori parole", "Mediana"]) add(head, "th", title);
+    for (const title of ["Profile", "Exact matches", "Word errors", "Median"]) add(head, "th", title);
     const body = table.createTBody();
     for (const [key,label] of Object.entries(profiles)) {
       const tr = body.insertRow(), runs = rows.map(r => r.profiles[key]);
@@ -110,20 +104,20 @@ document.addEventListener("DOMContentLoaded", () => {
       const median = Math.round((times[Math.floor((n-1)/2)]+times[Math.floor(n/2)])/2);
       const rate = 100*runs.reduce((a,t) => a+t.errors,0)/rows.reduce((a,r) => a+r.words,0);
       for (const value of [label, runs.filter(t => !t.errors).length + "/" + n,
-                           rate.toLocaleString("it-IT", {maximumFractionDigits:1})+"%", median+" ms"])
+                           rate.toLocaleString("en-US", {maximumFractionDigits:1})+"%", median+" ms"])
         add(tr, "td", value);
     }
     const worse = rows.filter(r => !r.profiles.raw.errors && r.profiles.live.errors);
-    add(root, "p", worse.length ? "Frasi prima esatte e ora errate · " + worse.length :
-      "Nessuna frase esatta con l’originale è stata persa dal profilo attivo.");
+    add(root, "p", worse.length ? "Previously correct phrases now missed · " + worse.length :
+      "The active profile preserved all exact matches from the original.");
     for (const row of rows) {
       const detail = add(root, "details", "");
       detail.open = rows.length === 1 || worse.includes(row);
-      add(detail, "summary", (worse.includes(row) ? "Da controllare · " : "") + row.reference);
+      add(detail, "summary", (worse.includes(row) ? "Review · " : "") + row.reference);
       for (const [key,label] of Object.entries(profiles)) {
         const run = row.profiles[key];
-        add(detail, "p", [label, run.text || status[run.status] || "Nessun testo",
-                          run.ms+" ms", run.errors ? "Errori · "+run.errors : "Esatta"].join(" · "));
+        add(detail, "p", [label, run.text || status[run.status] || "No text",
+                          run.ms+" ms", run.errors ? "Errors · "+run.errors : "Exact match"].join(" · "));
       }
     }
   }
@@ -136,7 +130,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const rows = [];
     try {
       for (const item of samples) {
-        el("progress").textContent = "Prova " + (rows.length+1) + " di " + samples.length;
+        el("progress").textContent = "Test " + (rows.length+1) + " of " + samples.length;
         const response = await adminFetch(api, {method:"POST", signal:task.signal,
           headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"compare", id:item.id})});
         if (!response.ok) throw new Error();
@@ -146,17 +140,17 @@ document.addEventListener("DOMContentLoaded", () => {
         rows.push(row);
       }
       report(rows);
-      el("progress").textContent = "Esempi confrontati · " + rows.length;
+      el("progress").textContent = "Samples compared · " + rows.length;
     } catch {
       if (!task.signal.aborted) el("progress").textContent =
-        "Confronto interrotto. Aggiorna gli esempi e verifica che Parakeet sia disponibile.";
+        "Comparison stopped. Refresh samples and check Parakeet availability.";
     } finally {
       if (comparison === task) cancel();
     }
   }
   el("compare").onclick = () => compare([items[select.selectedIndex]].filter(eligible));
   el("compare-all").onclick = () => compare(items.filter(eligible));
-  el("cancel").onclick = () => { cancel(); el("progress").textContent = "Confronto interrotto."; };
+  el("cancel").onclick = () => { cancel(); el("progress").textContent = "Comparison stopped."; };
   function reset() {
     cancel();
     for (const key of ["progress", "comparison", "suggestions"]) el(key).replaceChildren();
@@ -180,21 +174,21 @@ document.addEventListener("DOMContentLoaded", () => {
     const v = item.vosk;
     el("shadow").hidden = !v;
     if (v) {
-      const meaning = {candidate:"Comando breve plausibile", extra:"Possibili parole perse",
-        uncertain:"Lettura incerta", outside:"Fuori vocabolario", empty:"Nessun testo",
-        busy:"Confronto saltato, motore occupato", changed:"Catalogo cambiato",
-        unavailable:"Vocabolario non disponibile", error:"Confronto non disponibile",
-        pending:"In corso, premi Aggiorna per vedere il risultato"};
-      el("shadow").textContent = [item.provider === "vosk" ? "Vosk selezionato" :
-        item.provider === "vosk-conflict" ? "Letture in conflitto" : "Vosk in osservazione", v.text,
-        meaning[v.status], v.ms != null ? v.ms + " ms di elaborazione" : "",
-        v.elapsed_ms != null ? v.elapsed_ms + " ms totali" : "",
-        v.phrases ? v.phrases + " frasi in vocabolario" : "",
-        v.excluded ? v.excluded + " frasi escluse per parole sconosciute" : ""
+      const meaning = {candidate:"Possible short command", extra:"Potentially missing words",
+        uncertain:"Uncertain reading", outside:"Outside vocabulary", empty:"No text",
+        busy:"Skipped because recognizer is busy", changed:"Catalog changed",
+        unavailable:"Vocabulary unavailable", error:"Comparison unavailable",
+        pending:"In progress. Refresh to see the result"};
+      el("shadow").textContent = [item.provider === "vosk" ? "Vosk selected" :
+        item.provider === "vosk-conflict" ? "Conflicting readings" : "Vosk observation mode", v.text,
+        meaning[v.status], v.ms != null ? v.ms + " ms processing" : "",
+        v.elapsed_ms != null ? v.elapsed_ms + " ms total" : "",
+        v.phrases ? v.phrases + " phrases in vocabulary" : "",
+        v.excluded ? v.excluded + " phrases excluded for unknown words" : ""
       ].filter(Boolean).join(" · ");
     }
-    el("result").textContent = [item.provider, "Trascrizione " + item.latency_ms + " ms",
-      item.intent_ms != null ? "Gestione " + item.intent_ms + " ms" : "",
+    el("result").textContent = [item.provider, "Transcript " + item.latency_ms + " ms",
+      item.intent_ms != null ? "Handling " + item.intent_ms + " ms" : "",
       outcomes[item.outcome] || item.outcome, item.command].filter(Boolean).join(" · ");
     el("exact").disabled = !item.transcript;
     ref.value = item.reference;
@@ -217,40 +211,40 @@ document.addEventListener("DOMContentLoaded", () => {
       reset();
       items = state.items;
       el("mode").textContent = state.simple_enabled ?
-        "Vosk attivo per i comandi brevi. Durante la prova protetta resta in osservazione." :
-        state.observing ? "Vosk in osservazione." : "";
+        "Vosk is active for short commands and only observes during a protected trial." :
+        state.observing ? "Vosk observation mode." : "";
       clearInterval(countdown);
       el("trial").hidden = state.enabled;
       el("end").hidden = !state.trial_seconds;
       el("start").hidden = state.enabled;
       el("check").hidden = state.enabled || !state.observing;
       if (state.check) el("message").textContent = state.check.error ?
-        "Vosk non disponibile. Controlla il modello e il catalogo." :
-        "Vosk pronto · " + state.check.phrases + " frasi disponibili · " +
-        state.check.excluded + " escluse · Nessuna registrazione.";
+        "Vosk unavailable. Check model and catalog." :
+        "Vosk ready · " + state.check.phrases + " available phrases · " +
+        state.check.excluded + " excluded · Nothing recorded.";
       el("stop").hidden = !state.enabled;
       el("state").classList.toggle("active", state.enabled);
       el("state").textContent = state.enabled ?
-        "Attivo · " + items.length + "/100 · restano " + Math.ceil(state.remaining/60) + " min" : "Spento";
+        "Active · " + items.length + "/100 · " + Math.ceil(state.remaining/60) + " min left" : "Off";
       if (state.enabled) {
         timer = setTimeout(() => { reset(); update(); }, state.remaining * 1000);
-        if (!items.length) el("message").textContent = "Fai una richiesta vocale a Hybrid, poi premi Aggiorna.";
+        if (!items.length) el("message").textContent = "Make a voice request to Hybrid and refresh.";
       }
       const notice = el("notice");
       notice.hidden = state.trial_seconds == null;
       if (state.trial_seconds === 0) {
-        el("state").textContent = "Solo consultazione · " + items.length + "/100";
-        notice.textContent = "Prova terminata. I comandi sono di nuovo reali. Raccolta sospesa.";
+        el("state").textContent = "Review only · " + items.length + "/100";
+        notice.textContent = "Trial finished. Live commands have resumed and recording has stopped.";
         el("message").textContent = "";
       } else if (state.trial_seconds) {
         const deadline = Date.now() + state.trial_seconds * 1000;
         const tick = () => {
           const left = Math.max(0, Math.floor((deadline - Date.now())/1000));
-          el("state").textContent = "Prova · " + items.length + "/100";
+          el("state").textContent = "Trial · " + items.length + "/100";
           notice.textContent = left > 0 ?
-            "Solo voce su Hybrid per altri " + Math.floor(left / 60) + " min e " + left % 60 +
-            " s. Assist può dire «Nessun testo». Alla scadenza tornano i comandi reali." :
-            "Tempo scaduto. I comandi tornano reali.";
+            "Hybrid voice trial ends in " + Math.floor(left / 60) + " min and " + left % 60 +
+            " s. Assist may report no text. Live commands resume when the timer expires." :
+            "Time expired. Live commands have resumed.";
           if (!left) { clearInterval(countdown); setTimeout(() => update(), 1200); }
         };
         countdown = setInterval(tick, 1000);
@@ -259,21 +253,21 @@ document.addEventListener("DOMContentLoaded", () => {
       el("review").hidden = !items.length;
       if (state.suggestions?.length) {
         const box = el("suggestions");
-        add(box, "h3", "Proposte per il dizionario");
-        add(box, "p", "Errori ripetuti con una sola correzione. Nessuna regola viene applicata automaticamente.");
+        add(box, "h3", "Dictionary suggestions");
+        add(box, "p", "Repeated errors with a consistent correction. Suggestions are never applied automatically.");
         for (const s of state.suggestions)
-          add(box, "p", "«"+s.heard+"» → «"+s.reference+"» · "+s.count+" esempi");
+          add(box, "p", "«"+s.heard+"» → «"+s.reference+"» · "+s.count+" examples");
       }
       el("score").textContent = state.reviewed ?
-        state.exact + " frasi esatte su " + state.reviewed + " · Tasso di errore sulle parole " +
-        (100 * state.errors / state.words).toLocaleString("it-IT", {maximumFractionDigits:1}) + "%" : "Nessun esempio valutato";
+        state.exact + " exact matches out of " + state.reviewed + " · Word error rate " +
+        (100 * state.errors / state.words).toLocaleString("en-US", {maximumFractionDigits:1}) + "%" : "No samples scored";
       const pair = state.vosk;
       el("paired").hidden = !items.some(item => item.vosk);
       el("paired").textContent = pair?.reviewed ?
-        "Sulle stesse " + pair.reviewed + " frasi annotate · Esatte con Hybrid " +
-        pair.primary_exact + " · Esatte con Vosk " + pair.exact +
-        " · Comandi brevi plausibili secondo Vosk " + pair.candidates :
-        "Vosk in osservazione. Annota gli esempi per misurare le due trascrizioni.";
+        "Across the same " + pair.reviewed + " labeled samples · Hybrid exact matches " +
+        pair.primary_exact + " · Vosk exact matches " + pair.exact +
+        " · Possible Vosk short commands " + pair.candidates :
+        "Vosk observation mode. Label examples to compare the two recognizers.";
       for (const verb of ["accendi", "spegni"]) {
         const group = items.filter(item => item.reference.toLowerCase().split(/\s+/)[0] === verb);
         if (!group.length) continue;
@@ -283,27 +277,27 @@ document.addEventListener("DOMContentLoaded", () => {
         };
         const row = document.createElement("p");
         row.textContent = "«" + verb + "» · " + group.filter(item => item.errors === 0).length +
-          "/" + group.length + " esatte · Tempi medi di trascrizione " + average("latency_ms") +
-          " e gestione " + average("intent_ms");
+          "/" + group.length + " exact · Mean transcription time " + average("latency_ms") +
+          " and processing " + average("intent_ms");
         el("breakdown").append(row);
       }
       for (const item of items) {
-        const date = new Date(item.time * 1000).toLocaleString("it-IT");
+        const date = new Date(item.time * 1000).toLocaleString("en-US");
         const label = [date, (item.duration_ms/1000).toFixed(1) + " s", status[item.status],
           item.reference ? "✓" : ""].filter(Boolean).join(" · ");
         select.add(new Option(label, item.id));
       }
       if (items.some(item => item.id === selected)) select.value = selected;
       show();
-      if (data?.action === "annotate") el("message").textContent = "Valutazione aggiornata.";
+      if (data?.action === "annotate") el("message").textContent = "Score updated.";
     } catch {
       reset();
       clearInterval(countdown);
       el("notice").hidden = true;
       el("trial").hidden = true;
-      el("state").textContent = "Stato non verificato";
+      el("state").textContent = "Status unknown";
       el("start").hidden = true;
-      el("message").textContent = "Accesso amministrativo richiesto o sessione scaduta. Ricarica la pagina.";
+      el("message").textContent = "Administrator access required or session expired. Reload the page.";
     } finally {
       controls.forEach(button => button.disabled = false);
       el("exact").disabled = !items[select.selectedIndex]?.transcript;

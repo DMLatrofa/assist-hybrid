@@ -15,9 +15,41 @@ docker compose -f compose.demo.yaml up --build --wait
 docker compose -f compose.demo.yaml exec -T demo cat /data/admin-token | python3 smoke.py
 ```
 
-Open [the demo](http://127.0.0.1:15006). Use any username and the password shown locally by `docker compose -f compose.demo.yaml exec -T demo cat /data/admin-token`. Choose **Test**, keep the language set to **en**, and try “What time is it?” or “Turn on the kitchen light”. The fixture clock reads 12:34. The test only previews a command for a simulated bulb. The smoke test also checks Italian with language code `it`.
+Open [the demo](http://127.0.0.1:15006). Use any username and the password shown locally by `docker compose -f compose.demo.yaml exec -T demo cat /data/admin-token`. Choose **Test**, keep the language set to **en**, and try “What time is it?” or “Turn on the kitchen light”. The fixture clock reads 12:34. Try “Switch off the cooking area light” to check the second English alias on a fresh demo volume. The test only previews a command for a simulated bulb. The smoke test also checks Italian with language code `it`.
 
 Stop it with `docker compose -f compose.demo.yaml down`. Include `-v` only if you want to erase the demo volume.
+
+## What runs where
+
+An ESPHome voice satellite or the Home Assistant Companion App sends a request to Assist. The optional bridge keeps track of the conversation and links each transcript to its audio. Assist Hybrid checks the requested action against the Home Assistant catalog and the fields on exposed scripts. Home Assistant runs the script and returns the result.
+
+| Feature | English | Italian |
+| --- | --- | --- |
+| Demo clock and kitchen light preview | Yes | Yes |
+| Room setup chat and named primary lights | Yes | Yes |
+| Speech input | Use an English STT service | Optional Parakeet with Vosk checks and Wyoming fallback |
+| Heating, colors, compound commands and follow-up corrections | Model and script dependent | Dedicated rules for the reference setup |
+
+The dashboard and guides are in English. **Italian is also supported**, including native command vocabulary, clarifications and speech tests. Some specialist responses and the spoken alias test remain in Italian. The language paths have different coverage.
+
+### Reference installation
+
+The everyday setup uses a Debian 13 VM on Proxmox with 6 x86-64 vCPUs and about 14 GB of shared RAM. Home Assistant OS runs in a separate VM. A desk-mounted ESP32 handles wake-word detection. The same assistant is available from the phone.
+
+- Local Gemma handles tool requests. Known commands can skip model inference.
+- Parakeet transcribes Italian. Vosk provides a second reading for selected short commands. Wyoming Whisper handles fallback and Piper speaks the response.
+- Optional API providers can answer general questions or revisit a failed clarification. The local profile works without an API key.
+- A separate [Alexa skill](docs/ALEXA.md) can route Echo requests to the same assistant.
+
+## Connect your own home
+
+Follow the [deployment and recovery guide](docs/DEPLOYMENT.md) for a separate CPU installation, a first read-only check, the optional speech stack and settings backups. Start with a new Assist pipeline. Device IDs, scripts, aliases and credentials belong to your installation.
+
+The [Home Assistant bridge](home-assistant/custom_components/script_agent_bridge), [sample scripts](script-agent/blueprints) and [CPU Compose file](script-agent/compose.cpu.yaml) are included. Home Assistant, Whisper, Piper and the optional Alexa gateway run separately. No household audio, model weights or access tokens are distributed.
+
+## Checks
+
+GitHub Actions builds the CPU image and runs the Python suite. It exercises HTTP and Wyoming against a simulated home, restarts the container, checks persistence and restores settings into a fresh volume. To repeat the demo checks locally after building the demo image, run `./check-compose`. This creates and removes its own temporary Compose project.
 
 ## Credits
 

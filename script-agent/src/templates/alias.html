@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Script Agent - Alias{% endblock %}
-{% block heading %}Alias e verifica{% endblock %}
+{% block title %}Assist Hybrid - Alias{% endblock %}
+{% block heading %}Aliases and verification{% endblock %}
 {% block style %}
   #main-content { max-width: 62rem; margin-inline: auto; }
   section.card { padding: 1.1rem; }
@@ -58,131 +58,130 @@
 {% block content %}
 <meta name="alias-csrf" content="{{ csrf }}">
 {% if room_lights|default(none) is not none %}
-<section id="rooms-settings" class="card rooms-section" lang="it" aria-labelledby="rooms-title"
+<section id="rooms-settings" class="card rooms-section" lang="en" aria-labelledby="rooms-title"
          data-can-save="{{ 'yes' if can_save else 'no' }}">
 <header>
-  <h2 id="rooms-title">Luci principali per stanza</h2>
-  <p>Scegli la luce da usare con comandi brevi come «Accendi cucina» e «Spegni cucina». I nomi espliciti delle lampadine restano invariati.</p>
+  <h2 id="rooms-title">Main lights by room</h2>
+  <p>Choose which light a room shortcut should control. The original bulb names still work.</p>
 </header>
-<p id="rooms-empty" hidden>Non ci sono stanze configurabili nel catalogo.</p>
-{% if not can_save %}<p>Il salvataggio locale delle preferenze non è configurato.</p>{% endif %}
+<p id="rooms-empty" hidden>No rooms available for setup.</p>
+{% if not can_save %}<p>Local preference storage is unavailable.</p>{% endif %}
 <div id="rooms-tools" class="rooms-layout">
   <div class="rooms-editor">
-    <h3>Configura una stanza</h3>
+    <h3>Set up a room</h3>
     <p id="rooms-mode" class="muted"></p>
     <form id="rooms-form">
-      <label>Stanza <select id="rooms-area" required disabled></select></label>
-      <label>Luce principale <select id="rooms-target" aria-describedby="rooms-reason" required disabled></select></label>
+      <label>Room <select id="rooms-area" required disabled></select></label>
+      <label>Main light <select id="rooms-target" aria-describedby="rooms-reason" required disabled></select></label>
       <p id="rooms-reason" class="muted" hidden></p>
-      <label>Nomi brevi <input id="rooms-aliases" aria-describedby="rooms-alias-help" placeholder="sala, salone"
+      <label>Short names <input id="rooms-aliases" aria-describedby="rooms-alias-help" placeholder="lounge, living room"
                            required maxlength="650" disabled>
-        <span id="rooms-alias-help" class="muted">Da 1 a 12 nomi, separati da virgole e senza articolo iniziale. Massimo 48 caratteri per nome.</span>
+        <span id="rooms-alias-help" class="muted">Enter 1 to 12 names separated by commas. Omit leading articles. Each name can have up to 48 characters.</span>
       </label>
       <div class="rooms-actions">
-        <button id="rooms-prepare" type="submit" disabled>Mostra anteprima</button>
-        <button id="rooms-reset" type="button" class="secondary" disabled>Ripristina predefiniti</button>
+        <button id="rooms-prepare" type="submit" disabled>Preview</button>
+        <button id="rooms-reset" type="button" class="secondary" disabled>Restore defaults</button>
       </div>
     </form>
   </div>
   <div class="rooms-chat">
-    <h3>Chat locale</h3>
-    <p>Scrivi come vuoi chiamare una stanza o quale luce usare. La chat elabora le richieste su questo server.</p>
-    <div id="rooms-examples" class="rooms-examples" aria-label="Esempi di richieste">
-      <button type="button" class="secondary" disabled>Per cucina usa Luce cucina</button>
-      <button type="button" class="secondary" disabled>Quando dico sala intendo Luce salone</button>
-      <button type="button" class="secondary" disabled>Ripristina cucina</button>
+    <h3>Room setup assistant</h3>
+    <p>Use English or Italian to propose a change. Check the preview before saving.</p>
+    <div id="rooms-examples" class="rooms-examples">
+      <button type="button">Show settings</button>
+      <button type="button">Add lounge to living room</button>
     </div>
-    <div id="rooms-chat-log" role="log" aria-label="Conversazione sulle luci delle stanze"></div>
+    <div id="rooms-chat-log" role="log" aria-label="Room light conversation"></div>
     <form id="rooms-chat-form">
-      <label>Richiesta <input id="rooms-chat-text" required maxlength="500" disabled></label>
-      <button id="rooms-chat-send" type="submit" disabled>Invia</button>
+      <label>Request <input id="rooms-chat-text" required maxlength="500" disabled></label>
+      <button id="rooms-chat-send" type="submit" disabled>Send</button>
     </form>
   </div>
 </div>
 <div id="rooms-preview" class="rooms-preview" hidden aria-labelledby="rooms-preview-title" role="region">
   <h3 id="rooms-preview-title" tabindex="-1"></h3>
   <div class="rooms-comparison">
-    <div><h4>Prima</h4>
+    <div><h4>Before</h4>
       <dl>
-        <dt>Luce principale</dt><dd id="rooms-before-target"></dd>
-        <dt>Nomi brevi</dt><dd id="rooms-before-aliases"></dd>
+        <dt>Main light</dt><dd id="rooms-before-target"></dd>
+        <dt>Short names</dt><dd id="rooms-before-aliases"></dd>
       </dl>
     </div>
-    <div><h4>Dopo</h4>
+    <div><h4>After</h4>
       <dl>
-        <dt>Luce principale</dt><dd id="rooms-after-target"></dd>
-        <dt>Nomi brevi</dt><dd id="rooms-after-aliases"></dd>
+        <dt>Main light</dt><dd id="rooms-after-target"></dd>
+        <dt>Short names</dt><dd id="rooms-after-aliases"></dd>
       </dl>
     </div>
   </div>
   <div id="rooms-commands" hidden>
-    <h4>Esempi di comandi con questa configurazione</h4>
+    <h4>Italian voice commands for these settings</h4>
     <ul id="rooms-preview-commands"></ul>
   </div>
   <div class="rooms-actions">
-    <button id="rooms-confirm" type="button">Conferma e salva</button>
-    <button id="rooms-cancel" type="button" class="secondary">Annulla</button>
+    <button id="rooms-confirm" type="button">Confirm and save</button>
+    <button id="rooms-cancel" type="button" class="secondary">Cancel</button>
   </div>
 </div>
 <p id="rooms-status" role="status" aria-live="polite" tabindex="-1"></p>
-<a id="rooms-reload" href="{{ url_for('alias_page') }}" hidden>Ricarica la pagina</a>
+<a id="rooms-reload" href="{{ url_for('alias_page') }}" hidden>Reload page</a>
 <details id="rooms-overview" class="rooms-overview">
-  <summary>Associazioni attuali</summary>
+  <summary>Current assignments</summary>
   <ul id="rooms-list"></ul>
 </details>
 </section>
 {% endif %}
 <script id="room-lights-data" type="application/json">{{ room_lights|default(none)|tojson }}</script>
-<h2>Alias di dispositivi e stanze</h2>
-<p>Qui puoi assegnare altri nomi agli elementi del catalogo. I permessi di controllo restano invariati.</p>
+<h2>Device and room aliases</h2>
+<p>Assign alternate names to catalog entries. Control permissions stay unchanged.</p>
 {% if chat_available %}
 <section class="card">
-<h2>Chat di configurazione degli alias</h2>
-<p>Il provider configurato riceve i messaggi e i risultati delle ricerche nel catalogo.
-{% if limited_catalog %}La chat può consultare solo i dispositivi e le aree autorizzati. Per gli altri usa l'editor manuale.{% endif %}</p>
-<form id="chat-form"><label>Richiesta <input id="chat-text" required maxlength="2000" placeholder="Chiama scrivania la luce vicino al PC"></label>
-<button id="chat-send">Invia</button></form>
+<h2>Alias setup assistant</h2>
+<p>The configured provider receives messages and catalog search results.
+{% if limited_catalog %}Chat can only access authorized devices and areas. Use the manual editor for the rest.{% endif %}</p>
+<form id="chat-form"><label>Request <input id="chat-text" required maxlength="2000" placeholder="Call the light next to the computer desk lamp"></label>
+<button id="chat-send">Send</button></form>
 <div id="chat-log" role="log"></div>
 <div id="chat-test-offer" hidden>
-<button id="chat-test-preview">Sì, prepara l'anteprima</button>
-<button id="chat-test-dismiss" class="secondary">Non ora</button>
+<button id="chat-test-preview">Yes, preview</button>
+<button id="chat-test-dismiss" class="secondary">Not now</button>
 </div>
 </section>
-{% else %}<p>Per questi alias è disponibile l’editor manuale.</p>{% endif %}
+{% else %}<p>Use the manual editor for these aliases.</p>{% endif %}
 <section class="card">
-<h2>Editor manuale</h2>
+<h2>Manual editor</h2>
 <div class="alias-fields">
-<label>Cerca <input id="filter" type="search" placeholder="Nome, ID, dominio"></label>
-<label>Elemento <select id="target">{% for row in rows %}
-<option value='{{ [row.kind, row.id]|tojson }}'>{{ row.kind }} · {{ row.id }} · {{ row.current|join(", ") }}{% if row.kind == "entity" and not row.exposed %} · non esposta{% endif %}</option>
+<label>Search <input id="filter" type="search" placeholder="Name, ID, domain"></label>
+<label>Item <select id="target">{% for row in rows %}
+<option value='{{ [row.kind, row.id]|tojson }}'>{{ row.kind }} · {{ row.id }} · {{ row.current|join(", ") }}{% if row.kind == "entity" and not row.exposed %} · not exposed{% endif %}</option>
 {% endfor %}</select></label>
-<label>Alias separati da virgola <input id="names" placeholder="scrivania"></label>
-<label>Salva in <select id="destination"><option value="agent">Solo agente</option><option value="ha">Registro Home Assistant</option></select></label>
+<label>Comma-separated aliases <input id="names" placeholder="desk"></label>
+<label>Save to <select id="destination"><option value="agent">Agent only</option><option value="ha">Home Assistant registry</option></select></label>
 </div>
-<button id="preview" {% if not can_save %}disabled{% endif %}>Anteprima</button>
+<button id="preview" {% if not can_save %}disabled{% endif %}>Preview</button>
 </section>
-<section id="proposal" class="card" hidden><h2>Anteprima delle modifiche</h2>
-<pre id="diff" tabindex="-1"></pre><button id="confirm">Conferma e salva</button>
-<button id="cancel" class="secondary">Annulla</button></section>
-<button id="undo" hidden>Prepara annullamento</button>
-<section class="card"><h2>Verifica fisica facoltativa</h2>
-<p>Controlla l'alias e il comando. L'esecuzione richiede il tuo consenso dopo l'anteprima.</p>
+<section id="proposal" class="card" hidden><h2>Preview changes</h2>
+<pre id="diff" tabindex="-1"></pre><button id="confirm">Confirm and save</button>
+<button id="cancel" class="secondary">Cancel</button></section>
+<button id="undo" hidden>Prepare undo</button>
+<section class="card"><h2>Optional live device test</h2>
+<p>Check the alias and command. Execution requires your consent after preview.</p>
 <p id="verification-status"></p>
 <div class="alias-fields">
 <label>Alias <input id="test-alias"></label>
-<label>Comando <input id="command" placeholder="Accendi scrivania"></label>
+<label>Italian test command <input id="command" placeholder="Enter an Italian command"></label>
 </div>
-<button id="test-preview">Prepara test</button>
+<button id="test-preview">Prepare test</button>
 <div id="test-panel" hidden><pre id="test-details" tabindex="-1"></pre>
-<button id="test-run">Consento l'esecuzione</button>
-<button id="test-skip" class="secondary">Salta</button></div>
+<button id="test-run">Allow execution</button>
+<button id="test-skip" class="secondary">Skip</button></div>
 <div id="test-result" hidden>
-<p id="result-question">Il dispositivo corretto ha reagito senza effetti indesiderati?</p>
-<button data-result="correct">Sì</button><button data-result="wrong">No</button>
-<button data-result="inconclusive">Inconcludente</button></div>
+<p id="result-question">Did the correct device respond without unintended effects?</p>
+<button data-result="correct">Yes</button><button data-result="wrong">No</button>
+<button data-result="inconclusive">Inconclusive</button></div>
 <div id="restore-panel" hidden><p id="restore-question"></p>
-<button id="restore">Prepara ripristino</button>
-<button id="restore-dismiss" class="secondary">Lascia così</button></div>
+<button id="restore">Prepare restore</button>
+<button id="restore-dismiss" class="secondary">Keep current state</button></div>
 </section>
 <p id="message" role="status" aria-live="polite"></p>
 <script id="catalog-data" type="application/json">{{ rows|tojson }}</script>
@@ -200,7 +199,7 @@ async function post(path, data) {
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)
   });
   const result = await response.json();
-  if (!response.ok) throw Object.assign(Error(result.error || "Operazione non riuscita"), {status:response.status});
+  if (!response.ok) throw Object.assign(Error(result.error || "Operation failed"), {status:response.status});
   return result;
 }
 function status(text) { $("message").textContent = text; }
@@ -223,11 +222,14 @@ function selectTarget(key) {
   }
   $("target").value = option.value;
 }
+function statusLabel(value) {
+  return ({"Da verificare":"Unverified", "Da correggere":"Needs correction", "Verificato":"Verified"})[value] || value;
+}
 function showVerification() {
   const row = findRow(selected());
   $("verification-status").textContent = row ? row.current.map(n => {
     const verification = row.verification[n];
-    return n + " · " + verification.status +
+    return n + " · " + statusLabel(verification.status) +
       (verification.timestamp ? " · " + verification.timestamp : "");
   }).join(" | ") : "";
 }
@@ -246,10 +248,10 @@ async function refreshTargets(targets) {
     if (!row) return;
     const query = new URLSearchParams({kind:key.kind, id:key.id});
     const response = await adminFetch("{{ url_for('alias_catalog') }}?" + query);
-    if (!response.ok) throw Error("Ricarica la pagina per aggiornare il catalogo.");
+    if (!response.ok) throw Error("Reload the page to refresh the catalog.");
     Object.assign(row, await response.json());
     targetOption(key).textContent = [row.kind, row.id, row.current.join(", ")].join(" · ") +
-      (row.kind === "entity" && !row.exposed ? " · non esposta" : "");
+      (row.kind === "entity" && !row.exposed ? " · not exposed" : "");
   }));
   filterTargets();
   showVerification();
@@ -266,7 +268,7 @@ function clearPreview() {
 }
 function waitingForResult() {
   if (!running && !pendingResult && !restoreInfo) return false;
-  status("Completa la verifica in corso prima di continuare.");
+  status("Finish the current check before continuing.");
   return true;
 }
 function previousNames(change) {
@@ -276,11 +278,11 @@ function showProposal(data, source) {
   proposal = {...data, source};
   clearPreview();
   $("diff").textContent = data.proposal.changes.map(c =>
-    c.kind + " " + c.id + " (" + (c.destination === "ha" ? "Registro Home Assistant" : "Solo agente") +
-    ")\nPrima: " + previousNames(c).join(", ") +
+    c.kind + " " + c.id + " (" + (c.destination === "ha" ? "Home Assistant registry" : "Agent only") +
+    ")\nBefore: " + previousNames(c).join(", ") +
     (c.destination === "ha" && JSON.stringify(c.before) !== JSON.stringify(previousNames(c)) ?
-      "\nNomi locali che verranno sostituiti: " + c.before.join(", ") : "") +
-    "\nDopo: " + c.after.join(", ") + (c.collisions.length ? "\nCollisioni: " +
+      "\nLocal names to replace: " + c.before.join(", ") : "") +
+    "\nAfter: " + c.after.join(", ") + (c.collisions.length ? "\nConflicts: " +
     JSON.stringify(c.collisions) : "")).join("\n\n");
   $("proposal").hidden = false;
   $("confirm").disabled = data.proposal.changes.some(c => c.collisions.length);
@@ -314,7 +316,7 @@ $("confirm").onclick = action(async () => {
   clearPreview();
   undoToken = data.undo_token;
   $("undo").hidden = false;
-  status("Salvato.");
+  status("Saved.");
   await refreshTargets(data.targets);
   clearPreview();
   $("command").value = "";
@@ -339,8 +341,8 @@ $("confirm").onclick = action(async () => {
       row.domain !== "light" || !row.exposed) return;
   $("command").value = "Accendi " + alias;
   if (current.source === "chat") {
-    $("chat-log").textContent += "\n\nAlias salvato. Vuoi provare la luce «" + alias +
-      "» con il comando «" + $("command").value + "»?";
+    $("chat-log").textContent += "\n\nAlias saved. Test the light “" + alias +
+      "” with the command “" + $("command").value + "”?";
     $("chat-test-offer").hidden = false;
     $("chat-test-preview").focus();
   }
@@ -349,7 +351,7 @@ $("cancel").onclick = action(async () => {
   const current = takeProposal();
   if (!current) return;
   await post("/cancel", {token:current.token});
-  status("Annullato.");
+  status("Canceled.");
 });
 $("undo").onclick = action(async () => {
   const token = undoToken;
@@ -363,20 +365,20 @@ if ($("chat-form")) $("chat-form").onsubmit = async e => {
   if ($("chat-send").disabled) return;
   const text = $("chat-text").value;
   $("chat-text").disabled = $("chat-send").disabled = true;
-  $("chat-send").textContent = "Cerco…";
+  $("chat-send").textContent = "Searching…";
   takeProposal();
   dismissOffer();
   try {
     const data = await post("/chat", {text, history});
     history.push({user:text, assistant:data.message});
     $("chat-log").textContent += ($("chat-log").textContent ? "\n\n" : "") +
-      "Tu · " + text + "\nAssistente · " + data.message;
+      "You · " + text + "\nAssistant · " + data.message;
     if (data.proposal) showProposal(data, "chat");
     $("chat-text").value = "";
   } catch(err) { status(err.message); }
   finally {
     $("chat-text").disabled = $("chat-send").disabled = false;
-    $("chat-send").textContent = "Invia";
+    $("chat-send").textContent = "Send";
   }
 };
 async function previewTest(restoreToken) {
@@ -395,8 +397,8 @@ async function previewTest(restoreToken) {
   }
   if (version !== testVersion) return;
   test = {token:data.token, target, restoring:!!restoreToken, command:data.command};
-  $("test-details").textContent = JSON.stringify({target:data.target, comando:data.command,
-    azione:data.action, membri:data.members, osservati:data.observed}, null, 2);
+  $("test-details").textContent = JSON.stringify({target:data.target, command:data.command,
+    action:data.action, members:data.members, observed:data.observed}, null, 2);
   $("test-panel").hidden = false;
 }
 $("test-preview").onclick = action(previewTest);
@@ -413,7 +415,7 @@ $("test-skip").onclick = action(async () => {
   const {token, target, restoring} = test;
   clearPreview();
   const data = await post("/test/skip", {token});
-  status((restoring ? "Ripristino saltato" : "Test saltato") + " · " + data.status + ".");
+  status((restoring ? "Restore skipped" : "Test skipped") + " · " + statusLabel(data.status) + ".");
   await refreshTargets([target]);
 });
 $("test-run").onclick = action(async () => {
@@ -421,15 +423,15 @@ $("test-run").onclick = action(async () => {
   const {token, target, command, restoring} = test;
   clearPreview();
   running = true;
-  status("Attendo la risposta di Home Assistant…");
+  status("Waiting for Home Assistant…");
   try {
     const data = await post("/test/run", {token, consent:true});
     pendingResult = {token:data.token, restoring};
-    status("Prima: " + JSON.stringify(data.before) + " · Dopo: " + JSON.stringify(data.after) +
-      " · Esito: " + data.outcome);
-    $("result-question").textContent = "«" + command + "» su " + target.id +
-      (restoring ? " · Lo stato iniziale è stato ripristinato?" :
-       " · Ha reagito solo il dispositivo previsto, senza effetti indesiderati?");
+    status("Before: " + JSON.stringify(data.before) + " · After: " + JSON.stringify(data.after) +
+      " · Result: " + data.outcome);
+    $("result-question").textContent = "«" + command + "» on " + target.id +
+      (restoring ? " · Was the initial state restored?" :
+       " · Did only the expected device respond?");
     $("test-result").hidden = false;
   } finally { running = false; }
 });
@@ -443,11 +445,11 @@ for (const btn of document.querySelectorAll("[data-result]")) btn.onclick = acti
   try {
     data = await post("/test/confirm", {token, result:btn.dataset.result});
   } finally { running = false; }
-  status((restoring ? "Verifica dell'alias invariata · " : "") + data.status);
+  status((restoring ? "Alias status unchanged · " : "") + statusLabel(data.status));
   if (data.restore && data.restore_token) {
     restoreInfo = data;
-    $("restore-question").textContent = "Vuoi " + data.restore + " «" + data.alias +
-      "» (" + data.id + ") per ripristinare lo stato iniziale?";
+    $("restore-question").textContent = "Would you like to " + (data.restore === "spegnere" ? "turn off" : "turn on") + " «" + data.alias +
+      "» (" + data.id + ") to restore the initial state?";
     $("restore-panel").hidden = false;
   }
   await refreshTargets([data]);
@@ -477,8 +479,8 @@ if (initialRoomLights) {
   const roomCanSave = $("rooms-settings").dataset.canSave === "yes";
   const roomExamples = document.querySelectorAll("#rooms-examples button");
   const currentRoom = () => roomLights.rooms.find(room => room.id === $("rooms-area").value);
-  const namesText = names => names.join(", ") || "Nessun nome breve";
-  const targetText = (name, id) => id ? (name ? name + " (" + id + ")" : id) : name || "Nessuna luce scelta";
+  const namesText = names => names.join(", ") || "No shortcuts";
+  const targetText = (name, id) => id ? (name ? name + " (" + id + ")" : id) : name || "No light selected";
 
   function roomOption(value, label) {
     const option = document.createElement("option");
@@ -505,13 +507,13 @@ if (initialRoomLights) {
     const room = currentRoom();
     const options = room?.options ?? [];
     const select = $("rooms-target");
-    select.replaceChildren(roomOption("", options.length ? "Scegli una luce" : "Nessuna luce disponibile"),
+    select.replaceChildren(roomOption("", options.length ? "Select a light" : "No light available"),
       ...options.map(light => roomOption(light.id,
         options.some(other => other.id !== light.id && other.name === light.name) ?
           light.name + " (" + light.id + ")" : light.name)));
     select.value = options.some(light => light.id === room?.target) ? room.target : "";
     $("rooms-aliases").value = room?.aliases.join(", ") ?? "";
-    $("rooms-mode").textContent = room?.custom ? "Preferenze personalizzate" : "Configurazione predefinita";
+    $("rooms-mode").textContent = room?.custom ? "Custom preferences" : "Default settings";
     $("rooms-reason").textContent = room?.reason ?? "";
     $("rooms-reason").hidden = !room?.reason;
     syncRoomControls();
@@ -543,7 +545,7 @@ if (initialRoomLights) {
   function showRoomPreview(data) {
     const preview = data.preview;
     roomProposal = data;
-    $("rooms-preview-title").textContent = (preview.reset ? "Ripristino predefiniti · " : "Modifica · ") + preview.area_name;
+    $("rooms-preview-title").textContent = (preview.reset ? "Restore defaults · " : "Edit · ") + preview.area_name;
     $("rooms-before-target").textContent = targetText(preview.previous_target_name, preview.previous_target);
     $("rooms-before-aliases").textContent = namesText(preview.previous_aliases);
     $("rooms-after-target").textContent = targetText(preview.target_name, preview.target);
@@ -608,7 +610,7 @@ if (initialRoomLights) {
     const aliases = $("rooms-aliases").value.split(",").map(name => name.trim()).filter(Boolean);
     return roomRequest("rooms-prepare", async () => {
       if (!aliases.length || aliases.length > 12 || aliases.some(name => name.length > 48)) {
-        throw Error("Inserisci da 1 a 12 nomi brevi, di massimo 48 caratteri ciascuno.");
+        throw Error("Enter 1 to 12 short names of up to 48 characters each.");
       }
       await proposeRoomChange({target:$("rooms-target").value, aliases});
     });
@@ -631,8 +633,8 @@ if (initialRoomLights) {
       if (roomChatContext) request.context = roomChatContext;
       roomChatContext = undefined;
       const data = await post("/rooms/chat", request);
-      appendRoomMessage("Tu", text);
-      appendRoomMessage("Assistente", data.message);
+      appendRoomMessage("You", text);
+      appendRoomMessage("Assistant", data.message);
       $("rooms-chat-text").value = "";
       roomChatContext = data.context;
       if (data.preview) showRoomPreview(data);
@@ -658,7 +660,7 @@ if (initialRoomLights) {
       const {token} = roomProposal;
       dismissRoomPreview();
       await post("/rooms/cancel", {token});
-      $("rooms-status").textContent = "Modifica annullata.";
+      $("rooms-status").textContent = "Change canceled.";
     });
   };
   renderRoomLights();

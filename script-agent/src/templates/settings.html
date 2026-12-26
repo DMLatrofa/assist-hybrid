@@ -32,22 +32,21 @@
   <div class="card-body">
     <h2>Provider profiles</h2>
     {% if italian_stt %}
-    <p><strong>Italiano · Parakeet locale attivo</strong> per messaggi vocali brevi.
-    Con DeepSeek come riserva, se due letture valide divergono, l’assistente chiede prima un chiarimento.
-    Solo se il dubbio resta e i due turni vocali riguardano la stessa richiesta può inviare entrambi gli audio a DeepSeek.
-    Il motore Wyoming locale resta disponibile in caso di guasto o senza DeepSeek.
-    La diagnostica indica quale motore ha fornito il testo.</p>
+    <p><strong>Italian · Local Parakeet active</strong> for short voice requests.
+    When two readings disagree, Assist asks for clarification first. With DeepSeek fallback enabled,
+    it can send both recordings if the same request remains unclear. Local Wyoming remains available.
+    Diagnostics shows which engine supplied the transcript.</p>
     {% endif %}
     <p class="muted">STT API profiles explicitly send speech to the selected endpoint. Fallback retains up to 30 seconds per turn temporarily. Changes take effect after restart. A chat fallback requires a primary chat provider. API connection tests may incur charges.</p>
     <form id="provider-form" class="prompt-form">
       <label>Mode <select id="provider-mode"><option value="local">Local</option><option value="hybrid">Hybrid</option><option value="api">API only</option></select></label>
       <div id="provider-profiles"></div>
       <fieldset>
-        <legend>Memoria della chat</legend>
-        <label><input type="checkbox" id="extended-history"> Aumenta lo spazio per la cronologia di Gemma in modalità automatica</label>
-        <p class="muted">La cronologia è limitata alla chat aperta. Quando lo spazio si esaurisce hanno priorità gli ultimi turni e il dispositivo di riferimento.</p>
-        <label><input type="checkbox" id="deepseek-home-context"> Includi i comandi e gli esiti nelle domande generiche a DeepSeek</label>
-        <p class="muted">Invia al solo profilo principale DeepSeek i nomi pronunciati, i valori e gli esiti dei comandi risolti. Sono esclusi gli audio e gli ID tecnici. Le modifiche richiedono un riavvio.</p>
+        <legend>Conversation history</legend>
+        <label><input type="checkbox" id="extended-history"> Reserve more Gemma context for history in automatic mode</label>
+        <p class="muted">History stays within the current session. Recent turns and the referenced device take priority.</p>
+        <label><input type="checkbox" id="deepseek-home-context"> Include home commands and results in general questions to DeepSeek</label>
+        <p class="muted">Only the primary DeepSeek profile receives spoken names, values and outcomes. Audio and technical IDs are excluded. Restart to apply changes.</p>
       </fieldset>
       <div class="controls"><button type="submit">Save profiles</button>
         <span id="provider-status" role="status"></span></div>

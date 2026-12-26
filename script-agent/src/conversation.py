@@ -746,9 +746,11 @@ class ConversationCoordinator:
                 action, room = light.groups()
                 catalog = self._catalog()
                 command = ("accendi " if action == "on" else "spegni ") + room
-                configured, route = room_lights.match(catalog, command)
+                configured, route = room_lights.match(catalog, command, exact_name=room)
                 if configured:
-                    if not route or not room.isalpha():
+                    if (not route or
+                            set(room.split()) & {"and", "or", "then", "except", "not", "never",
+                                                 "if", "unless", "without", "turn", "switch"}):
                         return Plan("clarify", "Which room did you mean?", issues=["ambiguous-target"])
                     match = self.light_path.recognize(catalog, command, "it")
                     if not match or match.target != route.target:

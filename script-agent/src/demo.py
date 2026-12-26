@@ -68,7 +68,7 @@ def seed(data, host):
     if not overrides.exists():
         name = SCRIPT.split(".")[1]
         overrides.write_text(json.dumps({"room_lights": {
-            "cucina": {"target": LIGHT, "aliases": ["cucina", "kitchen"]}}, "scripts": {
+            "cucina": {"target": LIGHT, "aliases": ["cucina", "kitchen", "cooking area"]}}, "scripts": {
             "domains": {name: ["light"]},
             "actions": {name: {v: {"action": v} for v in ("on", "off")}}}}))
 

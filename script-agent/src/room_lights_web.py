@@ -29,10 +29,10 @@ def install(app, state, body, run, fetch):
                 and data["revision"] == state.configuration_revision
                 and not state.model_rebuilding.is_set())
 
-    def preview(data, change, message="Controlla i comandi prima di salvare."):
+    def preview(data, change, message="Review the commands before saving."):
         proposal = room_lights.proposal(state, change)
         if not current(data):
-            return error("Configurazione cambiata. Ricarica la pagina.", 409)
+            return error("Settings changed. Ricarica la pagina.", 409)
         token = proposals.put({"revision": data["revision"], "change": change, "preview": proposal,
                                "identity": _identity(state, proposal)})
         return jsonify(message=message, preview=proposal, token=token)
@@ -45,7 +45,7 @@ def install(app, state, body, run, fetch):
     def room_propose():
         data = body()
         if not current(data):
-            return error("Configurazione cambiata. Ricarica la pagina.", 409)
+            return error("Settings changed. Ricarica la pagina.", 409)
         try:
             return preview(data, data)
         except ValueError as exc:
@@ -57,15 +57,15 @@ def install(app, state, body, run, fetch):
 
         data = body()
         if not current(data):
-            return error("Configurazione cambiata. Ricarica la pagina.", 409)
+            return error("Settings changed. Ricarica la pagina.", 409)
         text = data.get("text")
         if not isinstance(text, str) or not text.strip() or len(text) > 500:
-            return error("Usa una frase da 1 a 500 caratteri.")
+            return error("Enter 1 to 500 characters.")
         pending = None
         if data.get("context"):
             item = contexts.take(data["context"])
             if not item or not current(item):
-                return error("Chiarimento scaduto. Ripeti la richiesta.", 409)
+                return error("Clarification expired. Repeat the request.", 409)
             pending = item["pending"]
         try:
             result = room_lights_chat.parse(text, room_lights.view(state)["rooms"], pending)
@@ -89,15 +89,15 @@ def install(app, state, body, run, fetch):
     def room_confirm():
         data = body()
         if data.get("consent") is not True:
-            return error("Conferma esplicitamente la modifica.")
+            return error("Confirm the change explicitly.")
         if state.overrides_path is None:
-            return error("Salvataggio locale non configurato.")
+            return error("Local storage is unavailable.")
         if not state.reload_lock.acquire(blocking=False):
-            return error("Configurazione occupata. Riprova.", 409)
+            return error("Settings are busy. Riprova.", 409)
         try:
             item = proposals.take(data.get("token"))
             if not item or not current(item):
-                return error("Anteprima scaduta. Ricarica la pagina.", 409)
+                return error("Preview expired. Reload the page.", 409)
             # Recheck both the running selectors and the live HA registry.
             # Do not publish a new tool catalog or trigger a model rebuild.
             fresh, tools = run(fetch(state, state.overrides.names))
@@ -108,19 +108,19 @@ def install(app, state, body, run, fetch):
             for source in (state, check):
                 if (room_lights.proposal(source, item["change"]) != item["preview"]
                         or _identity(source, item["preview"]) != item["identity"]):
-                    return error("La configurazione è cambiata. Ripeti l’anteprima.", 409)
+                    return error("Settings changed. Preview again.", 409)
             candidate = room_lights.candidate(state, item["preview"])
             with state.configuration_lock:
                 if not current(item):
-                    return error("Configurazione cambiata. Ripeti l’anteprima.", 409)
+                    return error("Settings changed. Ripeti l’anteprima.", 409)
                 overrides.save(state.overrides_path, candidate)
                 state.overrides = candidate
                 state.configuration_revision += 1
-            return jsonify(message="Preferenze salvate. Puoi usare subito i comandi.",
+            return jsonify(message="Preferences saved. Your commands are ready.",
                            room_lights=room_lights.view(state))
         except ValueError:
-            return error("Stanza o dispositivo cambiato. Controlla il catalogo.", 409)
+            return error("Room or device changed. Check the catalog.", 409)
         except Exception:
-            return error("Salvataggio non riuscito. Verifica la connessione e riprova.", 502)
+            return error("Failed to save. Check the connection and try again.", 502)
         finally:
             state.reload_lock.release()

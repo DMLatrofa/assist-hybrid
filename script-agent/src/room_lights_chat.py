@@ -1,4 +1,4 @@
-"""Parse local Italian requests for a room's main light and spoken names."""
+"""Parse local English and Italian requests for a room's main light and spoken names."""
 
 import re
 import unicodedata
@@ -6,13 +6,10 @@ import unicodedata
 from alias_language import safe_alias
 
 
-_HELP = (
-    "Prova «Per cucina usa Luce veranda», «Aggiungi sala a soggiorno» "
-    "oppure «Mostra configurazione»."
-)
-_CANCEL = re.compile(r"(?:no, )?(?:annulla(?: la modifica)?|lascia perdere)")
+_HELP = 'Try “For kitchen use ceiling”, “Add lounge to living room” or “Show settings”.'
+_CANCEL = re.compile(r"(?:no, )?(?:cancel|(?:annulla(?: la modifica)?|lascia perdere))")
 _LIST = re.compile(
-    r"(?:mostra (?:la )?configurazione|(?:mostra|elenca) (?:le )?"
+    r"(?:show settings|list rooms|mostra (?:la )?configurazione|(?:mostra|elenca) (?:le )?"
     r"(?:stanze|luci principali)|quali sono le luci principali|"
     r"come sono configurate le luci|configurazione)"
 )
@@ -68,7 +65,19 @@ def _definition(body):
 
 
 def _request(text):
-    if match := _SET.fullmatch(text):
+    if match := re.fullmatch(r"(for|when i say|add|remove) (.+)", text):
+        op, separator = {"for": ("set", "use"), "when i say": ("define", "i mean"),
+                         "add": ("add", "to"), "remove": ("remove", "from")}[match[1]]
+        if parts := _parts(match[2], separator, required=True):
+            left, right = parts
+            if op == "set":
+                return dict(operation=op, room=left, destination=right)
+            if op == "define":
+                return dict(operation=op, alias=_name(left), destination=right)
+            return dict(operation=op, alias=_name(left), room=right)
+    elif match := re.fullmatch(r"reset (.+)", text):
+        return dict(operation="reset", room=_literal(match[1]))
+    elif match := _SET.fullmatch(text):
         if parts := _parts(match[1], "usa", required=True):
             return dict(operation="set", room=parts[0], destination=parts[1])
     elif match := _DEFINE.fullmatch(text):
@@ -114,14 +123,14 @@ def _choices(labels):
 
 def _ask_light(request, room=None, *, retry=False):
     if not room:
-        return _ask(request, "destination", "A quale luce principale o stanza ti riferisci?")
+        return _ask(request, "destination", "Which main light or room do you mean?")
     if not room["options"]:
-        return _message(f"Nessuna luce principale disponibile per {room['name']}.")
+        return _message(f"No main light available for {room['name']}.")
     names = _choices(light["name"] for light in room["options"])
-    question = f"Quale luce principale vuoi per {room['name']}?"
+    question = f"Which main light should I use for {room['name']}?"
     if retry:
-        question = f"Indica una sola luce disponibile per {room['name']}."
-    return _ask(request, "destination", f"{question} Scegli tra {names}.")
+        question = f"Choose one available light for {room['name']}."
+    return _ask(request, "destination", f"{question} Choose from {names}.")
 
 
 def _current_light(room):
@@ -130,40 +139,40 @@ def _current_light(room):
 
 def _configuration(rooms):
     if not rooms:
-        return _message("Nessuna stanza configurabile è disponibile.")
+        return _message("No rooms available for setup.")
     lines = []
     for room in rooms:
         light = _current_light(room)
-        current = light["name"] if light else "luce principale non disponibile"
-        lines.append(f"{room['name']} usa {current}. Nomi brevi {_choices(room['aliases'])}.")
+        current = light["name"] if light else "main light unavailable"
+        lines.append(f"{room['name']} uses {current}. Short names {_choices(room['aliases'])}.")
     return _message("\n".join(lines))
 
 
 def _change(room, light, aliases):
     if not light:
-        return _message(f"Scegli prima una luce principale per {room['name']}.")
+        return _message(f"First choose a main light for {room['name']}.")
     return {
-        "message": f"Per {room['name']}, la luce principale sarà {light['name']} "
-                   f"per tutti i nomi brevi {_choices(aliases)}.",
+        "message": f"The main light for {room['name']} will be {light['name']} "
+                   f"for all short names {_choices(aliases)}.",
         "change": {"area": room["id"], "target": light["id"], "aliases": aliases},
     }
 
 
 def _update_alias(operation, room, light, alias, owners):
     if any(owner["id"] != room["id"] for owner in owners):
-        return _message(f"Il nome «{alias}» è già associato a un'altra stanza.")
+        return _message(f"Another room already uses “{alias}”.")
     aliases = list(room["aliases"])
     existing = [label for label in aliases if _name(label) == alias]
     if operation == "remove":
         if not existing:
-            return _message(f"«{alias}» non è un nome breve di {room['name']}.")
+            return _message(f"«{alias}» is not a short name for {room['name']}.")
         aliases = [label for label in aliases if label not in existing]
         if not aliases:
-            return _message(f"Mantieni almeno un nome breve per {room['name']}.")
+            return _message(f"Keep at least one short name for {room['name']}.")
     elif not existing:
         aliases.append(alias)
     elif operation == "add":
-        return _message(f"«{alias}» è già un nome breve di {room['name']}.")
+        return _message(f"«{alias}» is already a short name for {room['name']}.")
     return _change(room, light, aliases)
 
 
@@ -173,23 +182,23 @@ def _resolve(request, rooms):
     area = request.get("room", "")
     destination = request.get("destination", "")
     if operation in {"define", "add", "remove"} and not alias:
-        return _ask(request, "alias", "Quale nome breve vuoi usare?" if operation != "remove"
-                    else "Quale nome breve vuoi rimuovere?")
+        return _ask(request, "alias", "Which short name do you want to use?" if operation != "remove"
+                    else "Which short name should I remove?")
 
     owners = _rooms_named(rooms, alias) if alias else []
     matches = _rooms_named(rooms, area) if area else []
     if area and len(matches) != 1:
         choices = _choices(room["name"] for room in matches or rooms)
-        return _ask(request, "room", f"Quale stanza intendi? Scegli tra {choices}."
-                    if choices else "Nessuna stanza configurabile è disponibile.")
+        return _ask(request, "room", f"Which room do you mean? Choose from {choices}."
+                    if choices else "No rooms available for setup.")
     room = matches[0] if area else None
 
     if operation != "define" and not room:
-        return _ask(request, "room", "Quale stanza vuoi configurare?")
+        return _ask(request, "room", "Which room do you want to configure?")
     if operation == "reset":
         if not room["custom"]:
-            return _message(f"{room['name']} usa già le impostazioni predefinite.")
-        return {"message": f"Ripristinare le impostazioni predefinite di {room['name']}?",
+            return _message(f"{room['name']} already uses the default settings.")
+        return {"message": f"Restore defaults for {room['name']}?",
                 "change": {"area": room["id"], "reset": True}}
     if operation in {"add", "remove"}:
         return _update_alias(operation, room, _current_light(room), alias, owners)
@@ -210,7 +219,7 @@ def _resolve(request, rooms):
         destinations.update((item["id"], item) for item, _ in lights)
         if len(destinations) > 1:
             choices = _choices(item["name"] for item in destinations.values())
-            return _ask(request, "room", f"Quale stanza intendi? Scegli tra {choices}.")
+            return _ask(request, "room", f"Which room do you mean? Choose from {choices}.")
         selected = named_rooms[0]
         current = _current_light(selected)
         if lights and (len(lights) != 1 or current != lights[0][1]):
@@ -226,7 +235,7 @@ def _resolve(request, rooms):
         if len(destinations) == 1:
             return _ask_light(request, next(iter(destinations.values())), retry=True)
         choices = _choices(item["name"] for item in destinations.values())
-        return _ask(request, "room", f"Quale stanza intendi? Scegli tra {choices}.")
+        return _ask(request, "room", f"Which room do you mean? Choose from {choices}.")
     return _ask_light(request, room, retry=True)
 
 
@@ -257,7 +266,7 @@ def parse(text, rooms, pending=None):
         return _message(_HELP)
     phrase = _key(text).rstrip(".!…").rstrip()
     if _CANCEL.fullmatch(phrase.rstrip("?")):
-        return _message("Modifica annullata.")
+        return _message("Change canceled.")
     if _LIST.fullmatch(phrase.rstrip("?").rstrip()):
         return _configuration(rooms)
     if phrase.rstrip("?").rstrip() in {"aiuto", "come funziona"}:

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Script Agent - Names{% endblock %}
+{% block title %}Assist Hybrid - Names{% endblock %}
 {% block heading %}Names{% endblock %}
 
 {% block style %}
@@ -51,7 +51,7 @@ name to work everywhere in Home Assistant, add it as an [alias] there instead.</
 </div>
 
 {% for kind, title, blurb in [
-    ("entity", "Entities", "Il catalogo include anche entità non esposte. La configurazione non ne abilita il controllo."),
+    ("entity", "Entities", "The catalog also lists unexposed entities. Editing their names does not grant control."),
     ("area", "Areas", "Every area is available to an area field."),
     ("floor", "Floors", "Every floor is available to a floor field.")] %}
 <details class="names-section" data-kind="{{ kind }}" open>

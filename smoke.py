@@ -22,10 +22,13 @@ def request(path, data=None):
 assert json.loads(request("/status"))["model_loaded"]
 headers["X-Admin-CSRF"] = re.search('name="admin-csrf" content="([^"]+)"', request("/diagnostics"))[1]
 for lang, phrase in (("en", "What time is it?"), ("en", "Turn on the kitchen light"),
-                     ("it", "Che ore sono?"), ("it", "Accendi cucina")):
+                     ("en", "Switch off the cooking area light"), ("en", "What day is it?"),
+                     ("it", "Che ore sono?"), ("it", "Accendi cucina"), ("it", "Spegni cucina")):
     plan = json.loads(request("/test/conversation", dict(text=phrase, language=lang, session_id="demo-"+lang)))
     print(phrase, plan["kind"], plan["text"], plan.get("targets"))
-    if phrase.startswith("What"):
+    if phrase.startswith("What day"):
+        assert "Thursday" in plan["text"] and "2026" in plan["text"]
+    elif phrase.startswith("What"):
         assert "12:34" in plan["text"]
     elif phrase.startswith("Che"):
         assert "mezzogiorno e 34" in plan["text"]

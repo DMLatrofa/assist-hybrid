@@ -67,7 +67,7 @@ class DebugTests(unittest.TestCase):
         self.assertEqual(client.get(path, environ_overrides=REMOTE).status_code, 401)
         self.assertEqual(client.get(path).status_code, 401)
         page = client.get("/diagnostics", headers=AUTH)
-        self.assertIn(b"Debug vocale", page.data)
+        self.assertIn(b"Voice debugging", page.data)
         self.assertEqual(client.post(path, headers=AUTH, json={"action": "start"}).status_code, 403)
         headers = dict(AUTH, **{"X-Admin-CSRF": page.headers["X-Admin-CSRF"]})
 

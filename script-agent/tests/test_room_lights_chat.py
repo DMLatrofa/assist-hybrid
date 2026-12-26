@@ -37,6 +37,16 @@ class RoomLightsChatTests(unittest.TestCase):
         self.assertNotIn("pending", answer)
         return answer["message"]
 
+    def test_english_room_setup(self):
+        for english, italian in [
+            ("Show settings", "Mostra configurazione"),
+            ("For Studio use Scrivania", "Per Studio usa Scrivania"),
+            ("Add lounge to soggiorno", "Aggiungi lounge a soggiorno"),
+            ("When I say lounge I mean soggiorno", "Quando dico lounge intendo soggiorno"),
+        ]:
+            self.assertEqual(parse(english, self.rooms), parse(italian, self.rooms))
+        self.assertIn("change", parse("Add lounge to soggiorno", self.rooms))
+
     def test_selects_existing_option_for_all_short_names(self):
         self.assertChange("Per cucina usa Luce cucina", "cucina", "light.k", ["cucina"])
         self.assertChange("Per la cucina usa la luce veranda.", "cucina", "light.v", ["cucina"])
@@ -81,15 +91,15 @@ class RoomLightsChatTests(unittest.TestCase):
                          {"area": "cucina", "reset": True})
         config = parse("Quali sono le luci principali?", self.rooms)
         self.assertEqual(set(config), {"message"})
-        self.assertIn("Cucina usa Luce cucina", config["message"])
-        self.assertIn("Studio Hobby usa LampadaHobby", config["message"])
+        self.assertIn("Cucina uses Luce cucina", config["message"])
+        self.assertIn("Studio Hobby uses LampadaHobby", config["message"])
         self.assertIn("«salone», «soggiorno»", config["message"])
         self.assertEqual(self.rooms, snapshot)
 
     def test_clarifies_missing_destination_and_missing_alias(self):
         first = parse("Quando dico sala…", self.rooms)
         self.assertNotIn("change", first)
-        self.assertIn("luce", first["message"])
+        self.assertIn("light", first["message"])
         self.assertChange("la luce salone", "soggiorno", "light.s",
                           ["salone", "soggiorno", "sala"], first["pending"])
         first = parse("Aggiungi a soggiorno", self.rooms)
@@ -106,7 +116,7 @@ class RoomLightsChatTests(unittest.TestCase):
         self.assertEqual(pending, pending_snapshot)
         self.assertEqual(self.rooms, snapshot)
         self.assertEqual(parse("Annulla", self.rooms, pending),
-                         {"message": "Modifica annullata."})
+                         {"message": "Change canceled."})
 
     def test_ambiguity_can_be_resolved_with_an_explicit_room(self):
         self.rooms[2]["options"].append({"id": "light.prova", "name": "Luce prova"})

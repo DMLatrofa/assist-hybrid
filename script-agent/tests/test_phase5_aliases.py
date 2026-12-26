@@ -174,7 +174,7 @@ class AliasTests(unittest.TestCase):
         group = self.client.get("/alias/catalog?kind=entity&id=light.corridoio").json
         self.assertEqual(group["members"], ["light.a", "light.b"])
         self.assertEqual(self.client.get("/alias/catalog?q=Nascosta").json[0]["id"], "light.hidden")
-        self.assertIn(b"Editor manuale", self.client.get("/alias").data)
+        self.assertIn(b"Manual editor", self.client.get("/alias").data)
         self.assertEqual(self.post("/chat", {"text": "ciao"}).status_code, 503)
         self.hass.call_service.assert_not_called()
 

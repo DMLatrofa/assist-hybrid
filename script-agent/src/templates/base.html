@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="admin-csrf" content="{{ csrf }}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Script Agent{% endblock %}</title>
+<title>{% block title %}Assist Hybrid{% endblock %}</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -200,7 +200,7 @@
      {% if request.endpoint == 'index' %}aria-current="page"{% endif %}>Scripts</a>
   <a href="{{ url_for('names_page') }}" class="{{ 'active' if request.endpoint in ('names_page', 'names_field_page') else '' }}"
      {% if request.endpoint in ('names_page', 'names_field_page') %}aria-current="page"{% endif %}>Names</a>
-  <a href="{{ url_for('alias_page') }}" class="{{ 'active' if request.endpoint == 'alias_page' else '' }}">Alias e verifica</a>
+  <a href="{{ url_for('alias_page') }}" class="{{ 'active' if request.endpoint == 'alias_page' else '' }}">Aliases and verification</a>
   <a href="{{ url_for('test_page') }}" class="{{ 'active' if request.endpoint == 'test_page' else '' }}"
      {% if request.endpoint == 'test_page' %}aria-current="page"{% endif %}>Test</a>
   <a href="{{ url_for('settings_page') }}" class="{{ 'active' if request.endpoint == 'settings_page' else '' }}"

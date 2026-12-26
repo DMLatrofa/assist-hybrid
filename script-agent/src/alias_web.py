@@ -43,7 +43,7 @@ def install(app, state, apply_candidate):
                 raise
         if state.loop is not None:
             coro.close()
-            raise RuntimeError("Event loop non disponibile.")
+            raise RuntimeError("Event loop unavailable.")
         async def isolated():
             # Keep the loop responsive while a model executor finishes.
             task = asyncio.create_task(coro)
@@ -64,7 +64,7 @@ def install(app, state, apply_candidate):
 
     def persist(candidate):
         if state.overrides_path is None:
-            raise ValueError("Percorso di salvataggio non configurato.")
+            raise ValueError("Save path is missing.")
         apply_candidate(state, state.hass_info,
                         aa.rebuild_tools(state.hass_info, state.all_tools, candidate.names), candidate)
 
@@ -92,7 +92,7 @@ def install(app, state, apply_candidate):
         if kind and key:
             row = rows.get((kind, key))
             if not row:
-                return error("Target sconosciuto.", 404)
+                return error("Unknown target.", 404)
             current = aa.names_for(state, row)
             return jsonify({**row, "current": current, "verification": {
                 n: aa.verification(state, rows, (kind, key), n) for n in current}})
@@ -110,14 +110,14 @@ def install(app, state, apply_candidate):
     def alias_chat():
         router = getattr(state, "chat_router", None)
         if not router or not router.primary or getattr(state, "alias_chat_scope", None) == frozenset():
-            return error("Provider conversazionale non configurato.", 503)
+            return error("No conversation provider configured.", 503)
         data = body()
         text = data.get("text")
         if not isinstance(text, str) or not text.strip() or len(text) > 2000:
-            return error("Messaggio non valido.")
+            return error("Invalid message.")
         history = data.get("history", [])
         if not isinstance(history, list) or not all(isinstance(t, dict) for t in history):
-            return error("Cronologia non valida.")
+            return error("Invalid history.")
         try:
             message, proposal = aa.admin_chat(state, router.primary, text, history[-6:])
             response = {"message": message}
@@ -125,7 +125,7 @@ def install(app, state, apply_candidate):
                 response.update(proposal=proposal, token=proposals.put(proposal))
             return jsonify(response)
         except (ProviderError, ValueError, TypeError):
-            return error("Provider non disponibile o proposta non valida.", 502)
+            return error("Provider unavailable or invalid proposal.", 502)
 
     @app.route("/alias/cancel", methods=["POST"])
     def alias_cancel():
@@ -136,19 +136,19 @@ def install(app, state, apply_candidate):
     def alias_confirm():
         data = body()
         if data.get("consent") is not True:
-            return error("Conferma esplicita richiesta.")
+            return error("Explicit confirmation required.")
         proposal = proposals.take(data.get("token"))
         if not proposal:
-            return error("Proposta scaduta.", 409)
+            return error("Proposal expired.", 409)
         if any(c["collisions"] for c in proposal["changes"]):
-            return error("Risolvi le collisioni prima di salvare.", 409)
+            return error("Resolve conflicts before saving.", 409)
         if not state.reload_lock.acquire(blocking=False):
-            return error("Configurazione occupata.", 409)
+            return error("Settings are busy.", 409)
         try:
             if not aa.current_proposal(state, proposal):
-                return error("Proposta obsoleta. Ripeti la ricerca.", 409)
+                return error("Stale proposal. Search again.", 409)
             if state.overrides_path is None:
-                return error("Salvataggio locale non configurato.")
+                return error("Local storage is unavailable.")
             candidate = copy.deepcopy(state.overrides)
             previous = {}
             for c in proposal["changes"]:
@@ -185,7 +185,7 @@ def install(app, state, apply_candidate):
                 check = copy.copy(state)
                 check.hass_info = fresh
                 if not aa.current_proposal(check, proposal):
-                    return error("Registro HA cambiato. Ripeti la ricerca.", 409)
+                    return error("Home Assistant registry changed. Search again.", 409)
                 written = []
                 try:
                     for change in shared:
@@ -206,7 +206,7 @@ def install(app, state, apply_candidate):
                 for change in shared:
                     actual = fresh_rows.get((change["kind"], change["id"]), {}).get("names")
                     if actual != change["after"]:
-                        return error("HA non ha confermato tutti gli alias. Ricarica il catalogo.", 502)
+                        return error("Home Assistant did not confirm every alias. Reload the catalog.", 502)
                 apply_candidate(state, fresh, aa.rebuild_tools(fresh, tools, candidate.names), candidate)
             else:
                 persist(candidate)
@@ -217,7 +217,7 @@ def install(app, state, apply_candidate):
                             "targets": [{"kind": c["kind"], "id": c["id"],
                                          "alias": c["after"][0]} for c in proposal["changes"]]})
         except Exception:
-            return error("Salvataggio non completato. Verifica il registro HA e ricarica.", 502)
+            return error("Save incomplete. Check the registry and reload.", 502)
         finally:
             state.reload_lock.release()
 
@@ -225,10 +225,10 @@ def install(app, state, apply_candidate):
     def alias_undo():
         data = body()
         if data.get("consent") is not True:
-            return error("Conferma esplicita richiesta.")
+            return error("Explicit confirmation required.")
         item = undo.take(data.get("token"))
         if not item or item["revision"] != state.configuration_revision:
-            return error("Ripristino scaduto o configurazione cambiata.", 409)
+            return error("Restore expired or settings changed.", 409)
         changes = [{"kind": c["kind"], "id": c["id"], "names": (
                         c["registry_before"] if c["destination"] == "ha" else c["before"]),
                     "destination": c["destination"]} for c in item["changes"]]
@@ -246,16 +246,16 @@ def install(app, state, apply_candidate):
         restoration = None
         if "restore_token" in data:
             if data.keys() != {"restore_token"}:
-                return error("Usa solo il token di ripristino.")
+                return error("Use only the restore token.")
             restoration = restorations.take(data["restore_token"])
             if not restoration:
-                return error("Ripristino scaduto.", 409)
+                return error("Restore expired.", 409)
             key, alias = restoration["key"], restoration["alias"]
             verb = {"spegnere": "spegni", "accendere": "accendi"}[restoration["direction"]]
             command = f"{verb} {alias}"
         else:
             if not isinstance(data.get("kind"), str) or not isinstance(data.get("id"), str):
-                return error("Target non valido.")
+                return error("Invalid target.")
             key = (data["kind"], data["id"])
             alias, command = data.get("alias"), data.get("command")
         revision = state.configuration_revision
@@ -265,11 +265,11 @@ def install(app, state, apply_candidate):
                 alias not in aa.names_for(state, rows[key]) or
                 not isinstance(command, str) or not 1 <= len(command) <= 500 or
                 not re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", command, re.I)):
-            return error("Alias o comando non valido.", 409 if restoration else 400)
+            return error("Invalid alias or command.", 409 if restoration else 400)
         fingerprint = aa.fingerprint(state, rows, key)
         if restoration and (restoration["revision"] != revision or
                             restoration["fingerprint"] != fingerprint):
-            return error("Configurazione cambiata.", 409)
+            return error("Settings changed.", 409)
         try:
             from conversation import ConversationCoordinator
             coordinator = ConversationCoordinator(state)
@@ -283,14 +283,14 @@ def install(app, state, apply_candidate):
             valid = (plan.kind == "action" and len(plan.calls) == 1 and targets and
                      (targets == allowed or (members and targets == set(members))))
             if not valid:
-                return error("Il comando non risolve univocamente il target previsto.", 409)
+                return error("The command does not resolve uniquely to the expected target.", 409)
             action = [{"script": c.script_id, "variables": c.variables} for c in plan.calls]
             ids = sorted(set([key[1]] if key[0] == aa.ENTITY else []) | {
                 m for m in members if (aa.ENTITY, m) in rows})
             if not ids:
-                return error("Nessuna entità osservabile.", 409)
+                return error("No observable entities.", 409)
             if restoration and ids != sorted(restoration["expected_states"]):
-                return error("Le entità osservabili sono cambiate.", 409)
+                return error("Observable entities changed.", 409)
             item = {"key": key, "alias": alias, "command": command, "action": action,
                     "ids": ids, "fingerprint": fingerprint, "revision": revision}
             if restoration:
@@ -298,19 +298,19 @@ def install(app, state, apply_candidate):
             return jsonify({"target": key, "command": command, "action": action,
                             "members": members, "observed": ids, "token": tests.put(item)})
         except Exception:
-            return error("Anteprima non disponibile.", 502)
+            return error("Preview unavailable.", 502)
 
     @app.route("/alias/test/skip", methods=["POST"])
     def alias_test_skip():
         item = tests.take(body().get("token"))
         if not item:
-            return error("Test scaduto.", 409)
+            return error("Test expired.", 409)
         if not state.reload_lock.acquire(blocking=False):
-            return error("Configurazione occupata.", 409)
+            return error("Settings are busy.", 409)
         try:
             key, rows = item["key"], snapshot()
             if key not in rows or item["fingerprint"] != aa.fingerprint(state, rows, key):
-                return error("Configurazione cambiata.", 409)
+                return error("Settings changed.", 409)
             if restoration := item.get("restoration"):
                 return jsonify({"status": restoration["status"]})
             candidate = copy.deepcopy(state.overrides)
@@ -324,15 +324,15 @@ def install(app, state, apply_candidate):
     def alias_test_run():
         data = body()
         if data.get("consent") is not True:
-            return error("Consenso al test fisico richiesto.")
+            return error("Please approve the live test first.")
         item = tests.take(data.get("token"))
         if not item:
-            return error("Test scaduto.", 409)
+            return error("Test expired.", 409)
         key = item["key"]
         rows = snapshot()
         if (key not in rows or item["revision"] != state.configuration_revision or
                 item["fingerprint"] != aa.fingerprint(state, rows, key)):
-            return error("Configurazione cambiata.", 409)
+            return error("Settings changed.", 409)
         try:
             from conversation import ConversationCoordinator
             fresh = run(state.hass.get_home_info())
@@ -342,12 +342,12 @@ def install(app, state, apply_candidate):
             if (key not in fresh_rows or
                     (key[0] == aa.ENTITY and key[1] not in fresh.entities) or
                     item["fingerprint"] != aa.fingerprint(check, fresh_rows, key)):
-                return error("Registro o gruppo cambiato. Ripeti l'anteprima.", 409)
+                return error("Registry or group changed. Preview again.", 409)
             before = run(state.hass.observed_states(item["ids"]))
             if restoration := item.get("restoration"):
                 if any(before.get(entity_id) != expected
                        for entity_id, expected in restoration["expected_states"].items()):
-                    return error("Lo stato osservato è cambiato dopo il test.", 409)
+                    return error("Observed state changed after the test.", 409)
             coordinator = ConversationCoordinator(state)
             plan = run(coordinator.handle("alias-test-" + secrets.token_urlsafe(16),
                        item["command"], "it", turn_id=secrets.token_urlsafe(16),
@@ -371,23 +371,23 @@ def install(app, state, apply_candidate):
             return jsonify({"before": before, "after": after, "outcome": plan.kind,
                             "token": results.put(item)})
         except Exception:
-            return error("Esito non confermato. Controlla i dispositivi prima di riprovare.", 502)
+            return error("Unconfirmed result. Check the devices before retrying.", 502)
 
     @app.route("/alias/test/confirm", methods=["POST"])
     def alias_test_confirm():
         data = body()
         answer = data.get("result")
         if answer not in ("correct", "wrong", "inconclusive"):
-            return error("Indica l'esito fisico.")
+            return error("Enter the observed result.")
         item = results.take(data.get("token"))
         if not item:
-            return error("Verifica scaduta.", 409)
+            return error("Verification expired.", 409)
         if not state.reload_lock.acquire(blocking=False):
-            return error("Configurazione occupata.", 409)
+            return error("Settings are busy.", 409)
         try:
             key, rows = item["key"], snapshot()
             if key not in rows or item["fingerprint"] != aa.fingerprint(state, rows, key):
-                return error("Configurazione cambiata.", 409)
+                return error("Settings changed.", 409)
             target = {"alias": item["alias"], "kind": key[0], "id": key[1]}
             if restoration := item.get("restoration"):
                 return jsonify({**target, "status": restoration["status"],
@@ -423,5 +423,5 @@ async def _fetch(state, names):
     info = await state.hass.get_home_info()
     tools = await state.hass.get_script_tools(info, names)
     if not tools:
-        raise ValueError("Catalogo incompleto.")
+        raise ValueError("Incomplete catalog.")
     return info, tools

@@ -30,20 +30,20 @@ _RESERVED = {"luce", "luci", "lampada", "lampade", "led", "sonoff", "relè", "re
 
 def _clean(value):
     if not isinstance(value, str) or not safe_alias(value):
-        raise ValueError("Usa un nome senza comandi o negazioni.")
+        raise ValueError("Remove any commands or negations from the name.")
     value = " ".join(unicodedata.normalize("NFC", value).casefold().split())
     if (len(value) > 48 or not re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)*", value)
             or value.split()[0] in _ARTICLES or set(value.split()) & _RESERVED):
-        raise ValueError("Usa solo parole, senza articolo iniziale, tipi di dispositivo o comandi.")
+        raise ValueError("Omit leading articles, device types and commands.")
     return value
 
 
 def _aliases(values):
     if not isinstance(values, list) or not 1 <= len(values) <= 12:
-        raise ValueError("Scegli da uno a dodici nomi brevi per la stanza.")
+        raise ValueError("Choose one to twelve short names for the room.")
     result = [_clean(x) for x in values]
     if len(set(result)) != len(result):
-        raise ValueError("Un nome breve è ripetuto.")
+        raise ValueError("Duplicate short name.")
     return result
 
 
@@ -76,17 +76,17 @@ def _check_name(state, area, name, catalog):
     if name in _MAIN_LIGHTS:
         _, _, original, lamp, _ = _MAIN_LIGHTS[name]
         if area != original or lamp in _SECONDARY:
-            raise ValueError(f"«{name}» identifica già un’altra stanza o una lampada.")
+            raise ValueError(f"“{name}” already identifies another room or light.")
     if name in _DEFAULTS["luce_fuori"][1] and area != "luce_fuori":
-        raise ValueError("Nome riservato alla luce esterna.")
+        raise ValueError("Reserved for the outdoor light.")
     for key, entry in _entries(state).items():
         if key != area and isinstance(entry, dict) and isinstance(entry.get("aliases"), list):
             if name in entry["aliases"]:
-                raise ValueError(f"«{name}» è già usato da un’altra stanza.")
+                raise ValueError(f"Another room already uses “{name}”.")
     room = tuple(name.split())
     if (set(catalog.get(room, ())) - {area} or any(catalog.get((a, *room)) for a in _ARTICLES)
             or any(locative_light_room(label) == room for label in catalog)):
-        raise ValueError(f"«{name}» coincide con un altro nome in Home Assistant.")
+        raise ValueError(f"“{name}” matches another name in Home Assistant.")
     # Never mask a qualified request such as "scrivania in studio". Keep
     # approved compound room names (e.g. Studio Hobby) as complete names.
     if name not in _DEFAULTS.get(area, (None, []))[1]:
@@ -101,7 +101,7 @@ def _check_name(state, area, name, catalog):
                         or any(other != area and isinstance(entry, dict)
                                and isinstance(entry.get("aliases"), list) and label in entry["aliases"]
                                for other, entry in _entries(state).items())):
-                    raise ValueError(f"«{name}» contiene un nome già usato, «{label}».")
+                    raise ValueError(f"“{name}” contains an existing name, “{label}”.")
 
 
 def _route(state, area, target, verb, catalog, shortcut):
@@ -138,7 +138,7 @@ def _route(state, area, target, verb, catalog, shortcut):
     return replace(route, shortcut=shortcut)
 
 
-def match(state, text):
+def match(state, text, *, exact_name=None):
     """Match complete room shortcuts and singular locative light requests."""
     entries = _entries(state)
     if not entries:
@@ -161,6 +161,8 @@ def match(state, text):
     if len(hits) != 1 or not re.fullmatch(r"[\w ]+[.!]?", normalized):
         return True, None
     area, entry = hits[0]
+    if exact_name is not None and exact_name != name:
+        return True, None
     try:
         if not isinstance(entry, dict) or name not in _aliases(entry.get("aliases")):
             return True, None
@@ -201,11 +203,11 @@ def view(state):
             entry = entries[area]
             try:
                 if not isinstance(entry, dict):
-                    raise ValueError("Configurazione non valida. Ripristina la stanza.")
+                    raise ValueError("Invalid settings. Reset this room.")
                 target = entry.get("target")
                 if not isinstance(target, str):
                     target = None
-                    raise ValueError("Configurazione non valida. Ripristina la stanza.")
+                    raise ValueError("Invalid settings. Reset this room.")
                 aliases = _aliases(entry.get("aliases"))
                 for name in aliases:
                     _check_name(state, area, name, catalog)
@@ -217,9 +219,9 @@ def view(state):
             except ValueError:
                 aliases = []
         if target and target not in {opt["id"] for opt in options}:
-            reason = "La luce scelta non è più utilizzabile. Controlla il catalogo o cambia luce."
+            reason = "Selected light unavailable. Check the catalog or select a different light."
         if not options:
-            reason = "Nessuna luce con un comando autorizzato per questa stanza."
+            reason = "No authorized light controls in this room."
         rooms.append(dict(id=area, name=room.name, aliases=aliases, target=target, custom=custom,
                           options=options, reason=reason))
     return dict(revision=state.configuration_revision, rooms=sorted(rooms, key=lambda r: r["name"].casefold()))
@@ -238,22 +240,22 @@ def candidate(state, preview):
 def proposal(state, change):
     """Rebuild the complete preview from the current catalog, including on confirmation."""
     if not isinstance(change, dict):
-        raise ValueError("Modifica non valida.")
+        raise ValueError("Invalid change.")
     area = change.get("area")
     room = next((r for r in view(state)["rooms"] if r["id"] == area), None)
     if room is None:
-        raise ValueError("Stanza non disponibile.")
+        raise ValueError("Room unavailable.")
     options = {o["id"]: o["name"] for o in room["options"]}
     reset = change.get("reset") is True
     if reset:
         if not room["custom"]:
-            raise ValueError("Questa stanza usa già le impostazioni iniziali.")
+            raise ValueError("This room already uses default settings.")
         target, names = _DEFAULTS.get(area, (None, []))
     else:
         target = change.get("target")
         names = _aliases(change.get("aliases"))
         if not isinstance(target, str) or target not in options:
-            raise ValueError("Scegli una luce autorizzata nella stessa stanza.")
+            raise ValueError("Select an authorized light in the same room.")
         catalog = catalog_aliases(state)
         for name in names:
             _check_name(state, area, name, catalog)
@@ -270,5 +272,5 @@ def proposal(state, change):
         for command in preview["commands"]:
             _, route = match(check, command)
             if not route or validate_proposals(check, command, [route.proposal])[1]:
-                raise ValueError(f"Controlla «{command}». Non individua una sola azione autorizzata.")
+                raise ValueError(f"Check “{command}”. It must match one authorized action.")
     return preview
