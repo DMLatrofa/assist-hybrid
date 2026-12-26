@@ -2,6 +2,28 @@
 import asyncio
 from collections import Counter
 import re
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Item:
+    key: str
+    area: str
+    name: str
+    members: tuple
+    room_count: int
+
+
+@dataclass(frozen=True)
+class Report:
+    text: str
+    items: tuple = ()
+    unknown: tuple = ()
+
+
+def warning(unknown, lang):
+    return (" I can't verify " if lang == "en" else " Non riesco a verificare ") + _join(unknown, lang == "en") + "."
+
 
 _QUESTIONS = {
     "it": {
@@ -78,14 +100,25 @@ def summarize(info, exposed, states, kind, lang, led):
     for member in children:
         devices.pop(member, None)
     if not devices:
-        return ("No matching devices are available to Assist." if en else
+        return Report("No matching devices are available to Assist." if en else
                 "Non trovo dispositivi di questo tipo esposti ad Assist.")
     areas = Counter(area for _, area, _, _ in devices.values())
     active, idle, enabled, unknown = [], [], [], []
-    for name, area, mode, action in devices.values():
+    listed = []
+    counts = Counter(info.entities[key].area_id for key in devices)
+    for key, (name, area, mode, action) in devices.items():
         if area and areas[area] == 1 and (not lights or len(name) <= 3):
             name = area if not lights else ("Light in " if en else "Luce ") + area
         name = name or area or ("Unnamed device" if en else "Dispositivo senza nome")
+        if (lights and mode == "on" or not lights and mode in ("heat", "auto")
+                and (kind == "radiators" or action == "heating")):
+            entity = info.entities[key]
+            attrs = rows[key].get("attributes")
+            members = (attrs if isinstance(attrs, dict) else {}).get("entity_id", entity.attributes.get("entity_id"))
+            if isinstance(members, list) and not all(isinstance(m, str) for m in members):
+                raise ValueError("Invalid group membership")
+            group = tuple(sorted(members)) if isinstance(members, list) else ()
+            listed.append(Item(key, entity.area_id, name, group, counts[entity.area_id]))
         if lights:
             if mode == "on":
                 active.append(name)
@@ -129,7 +162,7 @@ def summarize(info, exposed, states, kind, lang, led):
             parts.append(("No confirmed lights on" if lights else "No radiators confirmed on") if en else
                          ("Nessuna luce risulta accesa" if lights else "Nessun termosifone risulta acceso"))
         parts.append(("I can't verify " if en else "Non riesco a verificare ") + _join(unknown, en))
-    return ". ".join(parts) + "."
+    return Report(". ".join(parts) + ".", tuple(listed), tuple(unknown))
 
 
 async def read_status(state, kind, lang, led):

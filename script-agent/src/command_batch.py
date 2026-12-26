@@ -206,6 +206,8 @@ async def outcome(hass, plan):
                 states = {row["entity_id"]: row for row in rows}
                 if all(_matches(states, route.light if route else target, call)
                        for route, target, call in zip(plan._routes, plan.targets, plan.calls, strict=True)):
+                    if hasattr(plan, "_verified_reply"):
+                        return plan._verified_reply
                     verbs = {"Accendi": "acceso", "Spegni": "spento", "Imposta": "impostato"}
                     if all(label.split()[0] in verbs for label in labels):
                         done = [verbs[label.split()[0]] + " " + label.split(" ", 1)[1] for label in labels]
@@ -214,4 +216,6 @@ async def outcome(hass, plan):
     except Exception:
         # A failed observation cannot turn an accepted write into a retry.
         pass
+    if hasattr(plan, "_unverified_reply"):
+        return plan._unverified_reply
     return f"Home Assistant ha accettato «{joined(labels)}». Stato finale non verificato."

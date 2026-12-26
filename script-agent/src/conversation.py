@@ -26,6 +26,8 @@ import studio_palette
 import light_levels
 import studio_combo
 import command_batch as batch
+import status_queries
+import inventory_commands as inventory
 from home_extras import (LED_ENTITY, HomeExtra, agreed_clock_question, execute_home_extra,
                          home_extra_current_exposure, home_extra_exposed, recognize_home_extra)
 from fast_temperature import AreaPrompt, area_fragment, explicit_degrees, recognize_temperature
@@ -87,6 +89,7 @@ class Session:
     last_scope: Optional[tuple] = None
     fallback_used: bool = False
     require_full_command: bool = False
+    listing: Optional[inventory.Listing] = None
     temperature: Optional[TemperatureContext] = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     completed: OrderedDict = field(default_factory=OrderedDict)
@@ -621,7 +624,7 @@ class ConversationCoordinator:
         return plan
 
     async def _home_extra(self, request, snapshot, dry_run, flight=None, expected_action=None,
-                          expected_revision=None):
+                          expected_revision=None, session=None, scope=None):
         """Keep list items and measurements out of model history and web run tokens."""
         write = request.kind in ("led", "shopping_add", "shopping_complete")
         if expected_action is not None:
@@ -648,6 +651,11 @@ class ConversationCoordinator:
         plan = Plan(kind, result.text, source="home-extra",
                     issues=[result.issue] if result.issue else [],
                     targets=(request.target,) if request.target and not result.issue else ())
+        if (request.kind == "status" and result.listed and session is not None
+                and not dry_run and self._current(snapshot)):
+            lang, category = request.value.split("/")
+            session.listing = inventory.Listing(scope, self.store.clock() + 60, lang, category, result.listed)
+            plan._listen_for_followup = True
         if write and not dry_run and (not result.issue or result.issue == "service-error"):
             plan.results.append({"script": request.target,
                                  "status": "unknown" if result.issue else "accepted"})
@@ -679,7 +687,134 @@ class ConversationCoordinator:
             return plan
         return None
 
-    async def _compound(self, text, language, satellite, scope):
+    def _inventory_light(self, item, satellite):
+        catalog = self._catalog()
+        if item.key == LED_ENTITY:
+            if home_extra_exposed(self.state, HomeExtra("led", LED_ENTITY, "off")):
+                return Plan("action", calls=[KitchenLedCall("kitchen_led", {"action": "off"})],
+                            targets=(LED_ENTITY,), source="kitchen-led")
+            return None
+        for label in inventory.light_names(catalog, item.key):
+            match = self.light_path.recognize(catalog, "spegni " + label, "it")
+            if not match:
+                continue
+            plan = self._validate(catalog, match.text, [match.proposal], satellite, "it", (), match)
+            if plan.kind != "action" or len(plan.calls) != 1 or len(plan.targets) != 1:
+                continue
+            if plan._direct_light:
+                if plan._direct_light.light == item.key and plan._direct_light.level == 0:
+                    return plan
+            elif plan.targets == (item.key,) and plan.calls[0].variables.get("action") == "off":
+                return plan
+        return None
+
+    def _inventory_heat(self, room, action, satellite):
+        catalog = self._catalog()
+        tool = catalog.tools.get(heating.CONTROL)
+        if not tool or room not in heating.ROOMS or room not in catalog.hass_info.areas:
+            return None
+        verb = "accendi" if action == "on" else "spegni"
+        for name, ids in tool.name_map.get("stanza", {}).items():
+            if list(ids) != [room]:
+                continue
+            match = heating.heating_match(catalog, f"{verb} il riscaldamento in {name}", "it")
+            if not match or match.target != room:
+                continue
+            plan = self._validate(catalog, match.text, [match.proposal], satellite, "it", (), match)
+            if (plan.kind == "action" and len(plan.calls) == 1 and plan.targets == (room,)
+                    and plan.calls[0].tool_id == heating.CONTROL
+                    and plan.calls[0].variables == {"stanza": room, "action": action, **(
+                        {"satellite": satellite.as_script_variable("it")} if satellite else {})}):
+                return plan
+        return None
+
+    async def _inventory_plan(self, request, language, satellite, scope, listing):
+        lang = inventory.language_id(language)
+        en = lang == "en"
+
+        def stop(it, english):
+            return Plan("reply", english if en else it, issues=["inventory-selection"], source="inventory")
+
+        rejected = stop("Non posso verificare tutti i destinatari. Nessun comando inviato.",
+                        "I can't verify every target. No commands were sent.")
+        missing = stop("Mi serve un elenco recente nella stessa chat. Chiedimi quali luci o termosifoni sono accesi.",
+                       "Ask me which lights or radiators are on first, in this chat.")
+        if request.kind == "invalid":
+            return rejected
+        selected = ()
+        rooms = []
+        unavailable = []
+        kind = "lights"
+        if request.kind == "follow":
+            if (not listing or listing.expires <= self.store.clock() or listing.scope != scope
+                    or lang != listing.lang or request.reference and
+                    request.reference != ("lights" if listing.kind == "lights" else "heat")):
+                return missing
+            kind = listing.kind
+            selected = listing.items
+            if request.rooms:
+                selected = inventory.select(self.state, selected, request.rooms[0], kind == "lights")
+                if not selected:
+                    return stop("Non trovo una sola corrispondenza nell’elenco. Specifica il dispositivo.",
+                                "I can't match exactly one device in the list. Please name it.")
+        if request.kind in ("both", "lights", "follow"):
+            try:
+                report = await status_queries.read_status(self.state, kind, lang, LED_ENTITY)
+            except Exception:
+                return rejected
+            if request.kind == "follow":
+                if not set(selected).issubset(report.items):
+                    return stop("L’elenco è cambiato. Chiedimi di aggiornarlo.",
+                                "The list has changed. Ask me to refresh it.")
+            else:
+                selected = report.items
+                unavailable = report.unknown
+                if not selected and request.kind == "lights":
+                    return Plan("reply", report.text, source="inventory")
+        if kind != "lights":
+            rooms = [item.area for item in selected]
+            if any(item.room_count != 1 for item in selected):
+                return rejected
+        if request.kind in ("heat", "both"):
+            tool = self.state.tools.get(heating.CONTROL)
+            if not tool:
+                return rejected
+            offered = set(tool.field_targets.get("stanza", ())) & heating.ROOMS
+            if not offered:
+                return rejected
+            if request.rooms:
+                for label in request.rooms:
+                    resolved = inventory.resolve_rooms(self.state, tool, label, offered)
+                    if not resolved:
+                        return stop(f"Non posso verificare il riscaldamento in {label}. Nessun comando inviato.",
+                                    f"I can't verify heating in {label}. No commands were sent.")
+                    rooms.extend(resolved)
+            else:
+                rooms = sorted(offered)
+        if len(set(rooms)) != len(rooms):
+            return rejected
+        plans = []
+        if kind == "lights":
+            plans.extend(self._inventory_light(item, satellite) for item in selected)
+        plans.extend(self._inventory_heat(room, request.action, satellite) for room in rooms)
+        if not plans or any(p is None for p in plans):
+            return rejected
+        result = self._assemble_batch(plans, None, scope, rejected)
+        if result.kind == "action":
+            result._command, result._verified_reply, result._unverified_reply = inventory.response(
+                selected if kind == "lights" else (), rooms, self.state, lang, request.action)
+            result.text = ("Preview. " if en else "Simulazione. ") + result._command + "."
+            result._inventory = (kind, lang, selected)
+            result._unknown = unavailable
+            if unavailable:
+                result.text += status_queries.warning(unavailable, lang)
+        return result
+
+
+    async def _compound(self, text, language, satellite, scope, listing=None):
+        request = inventory.parse(text, language)
+        if request:
+            return await self._inventory_plan(request, language, satellite, scope, listing)
         if (language or "").lower().replace("_", "-").split("-")[0] != "it":
             return None
         combo = studio_combo.parse(text)
@@ -698,9 +833,12 @@ class ConversationCoordinator:
         if not parts:
             return rejected
         expanded, expected = batch.shared_room(parts)
+        items = [await self._batch_item(part, language, satellite, scope) for part in expanded]
+        return self._assemble_batch(items, expected, scope, rejected)
+
+    def _assemble_batch(self, items, expected, scope, rejected):
         plans, labels, used = [], [], set()
-        for index, part in enumerate(expanded):
-            plan = await self._batch_item(part, language, satellite, scope)
+        for index, plan in enumerate(items):
             if not plan or plan.kind != "action" or len(plan.calls) != 1 or len(plan.targets) != 1:
                 return rejected
             label = batch.describe(plan)
@@ -1253,6 +1391,7 @@ class ConversationCoordinator:
                              conversation_id, audio_token, expected_action, expected_revision, alias_turn,
                              origin):
         async with session.lock:
+            listing, session.listing = session.listing, None
             temperature_context = session.temperature
             session.temperature = None
             area_prompt = session.area_prompt
@@ -1369,9 +1508,9 @@ class ConversationCoordinator:
                 session.abandon_pending()
                 session.record("", "", "ignored")
                 return await self._home_extra(extra, snapshot, dry_run, flight,
-                                              expected_action, expected_revision)
+                                              expected_action, expected_revision, session, scope)
             if not doubt:
-                compound = await self._compound(text, language, satellite, scope)
+                compound = await self._compound(text, language, satellite, scope, listing)
             level_plan = None if compound else self._level_turn(session, text, language, satellite, scope)
             temperature_plan = self._plan_temperature(session, temperature_context, text, dry_run,
                                                       satellite_variable)
@@ -1519,6 +1658,12 @@ class ConversationCoordinator:
                     routes = getattr(plan, "_routes", (plan._direct_light,))
                     if plan.source == "batch-run":
                         try:
+                            if hasattr(plan, "_inventory"):
+                                category, lang, selected = plan._inventory
+                                if selected:
+                                    fresh = await status_queries.read_status(self.state, category, lang, LED_ENTITY)
+                                    if not set(selected).issubset(fresh.items):
+                                        raise ServiceDispatchError("target-unavailable")
                             for route in routes:
                                 if route and not await self._same_single_light(route):
                                     raise ServiceDispatchError("target-unavailable")
@@ -1627,6 +1772,8 @@ class ConversationCoordinator:
                             plan.text += " Alcune luci risultavano non disponibili."
                 if plan.source == "batch-run" and plan.results:
                     plan.text = await batch.outcome(self.state.hass, plan)
+                    if getattr(plan, "_unknown", ()):
+                        plan.text += status_queries.warning(plan._unknown, plan._inventory[1])
             session.pending_rooms = None
             session.pending_repeat = False
             session.suggestion = None

@@ -36,6 +36,22 @@ The dashboard and guides are in English. **Italian is also supported**, includin
 
 Try “Which lights are on?” or “Which radiators are on?” in a connected pipeline. These questions only read currently exposed devices. A light group counts once, and unavailable devices are reported separately. “Which radiators are heating?” distinguishes active heating from a thermostat waiting for the temperature to drop. The dashboard test previews these queries without reading your home.
 
+### Follow-ups and multi-room heating
+
+When a status answer lists active devices, Assist can listen for one more turn. The list expires after 60 seconds and stays in the same conversation on the same device. The assistant checks the targets again before acting. Newly activated lights are excluded from a follow-up. If a target is missing or a room has several matching lights, ask again or name the device explicitly.
+
+| English | Italian |
+| --- | --- |
+| Which lights are on? → Turn them all off | Che luci sono accese? → Spegnile tutte |
+| Which radiators are on? → Turn off only the one in the study | Che termosifoni sono accesi? → Spegni solo quello dello studio |
+| Turn off all lights | Spegni tutte le luci |
+| Turn off the heating | Spegni il riscaldamento |
+| Turn on heating everywhere | Accendi il riscaldamento in tutte le stanze |
+| Turn on heating in the study, bedroom, living room and hallway | Accendi il riscaldamento in studio, camera, salone e corridoio |
+| Turn off everything | Spegni tutto |
+
+**These direct commands run immediately on a connected setup.** “Turn off everything” covers exposed, controllable lights and configured room heating controls. Unavailable lights are reported separately. “Turn off the heating” also applies to every configured room when spoken to a satellite. Heating commands preserve setpoints and use the room scripts. A successful readback confirms the controller state. Physical valves can take longer to react. Try the dashboard simulation first. Planning a whole-home lights command reads live exposure and status without sending commands.
+
 ### Reference installation
 
 The everyday setup uses a Debian 13 VM on Proxmox with 6 x86-64 vCPUs and about 14 GB of shared RAM. Home Assistant OS runs in a separate VM. A desk-mounted ESP32 handles wake-word detection. The same assistant is available from the phone.

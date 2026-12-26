@@ -188,6 +188,12 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
                                           for c in plan.calls], [(CONTROL, action, room)])
                     with self.subTest(phone=base, label=label):
                         question = await agent.handle(text, base, "it", dry_run=True)
+                        if base == "Spegni riscaldamento":
+                            from room_heating import ROOMS
+                            self.assertEqual(set(question.targets), ROOMS)
+                            self.assertTrue(all(c.tool_id == CONTROL and c.variables["action"] == "off"
+                                                for c in question.calls))
+                            continue
                         self.assertEqual(question.kind, "clarify")
                         article = "la" if label == "camera" else "lo" if label.startswith("studio") else "il"
                         reply = await agent.handle(text, f"{article} {label}.", "it", dry_run=True)
@@ -221,7 +227,7 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
         state.hass_info.satellites[entity_id] = "Studio"
         agent = ConversationCoordinator(state)
         satellite = SatelliteInfo(entity_id=entity_id, area_id="studio")
-        for text, action in (("Accendi termosifone", "on"), ("Spegni il riscaldamento!", "off")):
+        for text, action in (("Accendi termosifone", "on"), ("Spegni il termosifone!", "off")):
             plan = await agent.handle(text, text, "it", satellite=satellite, dry_run=True)
             self.assertEqual(plan.kind, "action", plan.issues)
             self.assertEqual(plan.targets, ("studio",))
@@ -229,7 +235,11 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(plan.calls[0].variables["action"], action)
             self.assertEqual(plan.calls[0].variables["stanza"], "studio")
         unknown = SatelliteInfo(entity_id="assist_satellite.unknown", area_id="studio")
-        plan = await agent.handle("unknown", "Spegni riscaldamento", "it", satellite=unknown, dry_run=True)
+        from room_heating import ROOMS
+        for device in (satellite, unknown):
+            plan = await agent.handle("global", "Spegni il riscaldamento!", "it", satellite=device, dry_run=True)
+            self.assertEqual(set(plan.targets), ROOMS)
+        plan = await agent.handle("unknown", "Spegni termosifone", "it", satellite=unknown, dry_run=True)
         self.assertEqual(plan.kind, "clarify")
         self.assertFalse(plan.calls)
         plan = await agent.handle("phone", "Accendi riscaldamento", "it", dry_run=True)

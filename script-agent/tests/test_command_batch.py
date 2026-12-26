@@ -115,8 +115,10 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
     async def test_heating_ellipsis_cannot_fall_back_to_lighting(self):
         from test_room_heating import heating
         self.state.tools.update(heating().tools)
+        valid = await self.say("Spegni il riscaldamento in studio e salone", dry_run=True)
+        self.assertEqual(valid.targets, ("studio", "soggiorno"))
+        self.assertTrue(all(c.tool_id == "script_agent_controllo_ambiente" for c in valid.calls))
         for text in ("Spegni il termosifone in studio e salone",
-                     "Spegni il riscaldamento in studio e salone",
                      "Spegni il riscaldamento in studio e cucina"):
             result = await self.say(text)
             self.assertFalse(result.calls, result.text)

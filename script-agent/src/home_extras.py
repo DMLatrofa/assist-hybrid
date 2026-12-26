@@ -138,6 +138,7 @@ class HomeExtraResult:
     text: str
     issue: str = ""
     accepted: bool = False
+    listed: tuple = ()
 
 
 def _clean(text):
@@ -365,7 +366,8 @@ async def execute_home_extra(state, request, *, dry_run=False, can_send=None):
         if dry_run:
             return HomeExtraResult("Status check preview." if lang == "en" else "Simulazione della lettura degli stati.")
         try:
-            return HomeExtraResult(await status_queries.read_status(state, kind, lang, LED_ENTITY))
+            report = await status_queries.read_status(state, kind, lang, LED_ENTITY)
+            return HomeExtraResult(report.text, listed=report.items)
         except _HOME_ERRORS:
             return HomeExtraResult("I can't check the devices right now." if lang == "en" else
                                    "Non riesco a leggere gli stati in questo momento.", "status-unavailable")

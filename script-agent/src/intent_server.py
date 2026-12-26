@@ -275,7 +275,8 @@ class ScriptAgentEventHandler(AsyncEventHandler):
                 else:
                     await self.write_event(Handled(
                         text=plan.text, context=response_context,
-                        continue_conversation=has_session and plan.kind == "clarify",
+                        continue_conversation=has_session and (
+                            plan.kind == "clarify" or getattr(plan, "_listen_for_followup", False)),
                     ).event())
             except Exception:
                 _LOGGER.exception("Unexpected error during handling")
