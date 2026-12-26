@@ -69,6 +69,20 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
             await self.agent.handle(sid, "sì", "it")
         self.call.assert_not_called()
 
+    async def test_confirmation_does_not_cross_microphones_or_outlive_exposure(self):
+        for sid in ("microphone", "timeout", "exposure"):
+            question = await self.agent.handle(sid, "Spendi il termosifone dallo studio", "it",
+                                               origin=("desk",))
+            self.assertEqual(question.kind, "clarify")
+            if sid == "timeout":
+                expired = self.agent.store.clock() + 61
+                self.agent.store.clock = lambda: expired
+            if sid == "exposure":
+                self.state.hass_info.entities.pop("climate.red")
+            origin = ("hall",) if sid == "microphone" else ("desk",)
+            await self.agent.handle(sid, "sì", "it", origin=origin)
+            self.call.assert_not_called()
+
     async def test_partial_audio_requests_confirmation_in_direct_mode(self):
         from stt import SttRuntime, SttConfig, SttProfile, AudioFormat
         from italian_stt import Disagreement
@@ -114,7 +128,7 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
     async def test_fail_closed(self):
         for phrase in ("Spegni cucina", "Accendi studio e spegni cucina", "Non spegnere lo studio",
                        "Accendi termosifone studio e unknown", "Metti studio a 30 gradi",
-                       "Spegnile tutte", "Spegni studio e accendi studio", "spegni studio helena"):
+                       "Spegnile tutte", "Spegni studio e accendi studio", "spegni studio hobby"):
             result = await self.say(phrase)
             self.assertNotEqual(result.kind, "action", phrase)
         await self.say("Accendi studio", expected_action=[])

@@ -277,7 +277,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         plan = await self.plan(await self.hear())
         self.assertEqual(plan.kind, "clarify")
         self.assertFalse(plan.calls)
-        for text in ("non termosifone studio", "termosifone studio helena", "luce studio"):
+        for text in ("non termosifone studio", "termosifone studio hobby", "luce studio"):
             self.report.update(status="outside", text=text)
             self.assertEqual(await self.hear(), "Testo libero")
 
