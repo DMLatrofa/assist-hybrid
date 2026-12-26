@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified for Assist Hybrid. Copyright 2026 Domenico Mattia Latrofa. Apache-2.0.
 
 import argparse
 import asyncio
@@ -26,7 +27,7 @@ from gemma4_recognizer import (
 from providers import (ChatRouter, CredentialFormatter, OpenAIProvider, ProviderConfig,
                        ToolAdapter, load_provider_credentials, protect_secrets)
 from stt import SttRuntime
-from italian_stt import load_italian_stt
+from italian_stt import load_italian_stt, model_dir
 from instructions import Instructions
 from alias_admin import read_chat_scope
 from hass_api import HomeAssistant
@@ -284,14 +285,17 @@ async def main() -> None:
         overrides_path=overrides_path,
     )
     state.diagnostics = diagnostics
-    accelerator = load_italian_stt(provider_path.with_name("parakeet-it"), provider_config.stt.primary)
+    accelerator = load_italian_stt(model_dir(provider_path.parent), provider_config.stt.primary)
     state.stt_runtime = SttRuntime(provider_config.stt, diagnostics=diagnostics,
                                    accelerator=accelerator)
-    vosk_dir = provider_path.with_name("vosk-it")
-    if provider_config.stt.primary.kind == "wyoming" and vosk_dir.is_dir():
+    if provider_config.stt.primary.kind == "wyoming":
         from vosk_shadow import Decoder, Observer
-        state.stt_runtime.observer = Observer(Decoder(state, vosk_dir))
-        state.stt_runtime.simple_enabled = bool(accelerator and (vosk_dir / "simple.enabled").is_file())
+        for lang in ("it", "en"):
+            vosk_dir = provider_path.with_name("vosk-" + lang)
+            if vosk_dir.is_dir():
+                state.stt_runtime.observers[lang] = Observer(Decoder(state, vosk_dir, lang))
+                if lang in state.stt_runtime.languages and (vosk_dir / "simple.enabled").is_file():
+                    state.stt_runtime.active_languages.add(lang)
     state.provider_config = provider_config
     state.provider_path = provider_path
     state.provider_credentials = provider_credentials
@@ -317,11 +321,11 @@ async def main() -> None:
     # (a benchmark request arriving during load queues behind it).
     tools_list = [t.tool for t in script_tools]
     await loop.run_in_executor(llama_executor, recognizer.load, tools_list)
-    if state.stt_runtime.simple_enabled:
-        probe = await state.stt_runtime.observer.warm()
+    for lang in sorted(state.stt_runtime.active_languages):
+        probe = await state.stt_runtime.observers[lang].warm()
         if probe.get("status") != "empty":
-            state.stt_runtime.simple_enabled = False
-            _LOGGER.warning("Vosk startup check failed, using standard STT")
+            state.stt_runtime.active_languages.discard(lang)
+            _LOGGER.warning("Vosk %s warmup unavailable, using standard STT", lang)
 
     # Only serve Wyoming once the model is ready: the discovery service waits
     # for this port before telling Home Assistant about the agent.
@@ -359,8 +363,7 @@ async def main() -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await server_task
         llama_executor.shutdown(wait=False, cancel_futures=True)
-        observer = state.stt_runtime.observer
-        if observer:
+        for observer in state.stt_runtime.observers.values():
             if observer.task:
                 observer.task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

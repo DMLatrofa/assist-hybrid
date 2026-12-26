@@ -57,6 +57,7 @@ class AudioRecord:
     disagreement: Disagreement | None = field(default=None, repr=False)
     vosk_text: str | None = field(default=None, repr=False)
     vosk_conflict: bool = False
+    language: str = ""
 
 
 class AudioVault:
@@ -244,7 +245,9 @@ async def transcribe(profile, audio, fmt, language):
                 if not infos or any(not _is_lan(i[4][0]) for i in infos):
                     raise SttError("Non-local Wyoming endpoint")
                 async with AsyncTcpClient(infos[0][4][0], p.port) as client:
-                    await client.write_event(Transcribe(language=language, name=profile.model or None).event())
+                    lang = speech_language(language)
+                    selected = lang if lang in ("it", "en") else language
+                    await client.write_event(Transcribe(language=selected, name=profile.model or None).event())
                     await client.write_event(AudioStart(fmt.rate, fmt.width, fmt.channels).event())
                     for pos in range(0, len(audio), 8192):
                         await client.write_event(AudioChunk(fmt.rate, fmt.width, fmt.channels,
@@ -297,6 +300,10 @@ async def transcribe(profile, audio, fmt, language):
     raise SttError("STT unavailable")
 
 
+def speech_language(language):
+    return (language or "").lower().replace("_", "-").partition("-")[0]
+
+
 class SttRuntime:
     def __init__(self, config, vault=None, provider=transcribe, *, diagnostics=None, accelerator=None,
                  observer=None, simple_enabled=False):
@@ -307,20 +314,51 @@ class SttRuntime:
         self.diagnostics = deque(maxlen=128 if diagnostics is None else 0)
         self.diagnostics_sink = diagnostics
         self.audio_debug = AudioDebug()
+        self.observers = {}
+        self.active_languages = set()
         self.observer = observer
         self.simple_enabled = simple_enabled
 
-    async def _paired(self, audio, trace):
+    @property
+    def languages(self):
+        if not self.accelerator:
+            return ()
+        enabled = getattr(self.accelerator, "languages", None)
+        return enabled if isinstance(enabled, (tuple, set, frozenset)) else ("it",)
+
+    @property
+    def observer(self):
+        return self.observers.get("it")
+
+    @observer.setter
+    def observer(self, value):
+        if value is None:
+            self.observers.pop("it", None)
+        else:
+            self.observers["it"] = value
+
+    @property
+    def simple_enabled(self):
+        return "it" in self.active_languages
+
+    @simple_enabled.setter
+    def simple_enabled(self, value):
+        if value:
+            self.active_languages.add("it")
+        else:
+            self.active_languages.discard("it")
+
+    async def _paired(self, audio, trace, observer, lang, options):
         from vosk_shadow import CONFLICT, select_command
         # One Vosk process shared with debug. No queue and no unbounded wait.
         try:
-            job = self.observer.begin(bytes(audio))
+            job = observer.begin(bytes(audio))
         except Exception:
             job = None
         if job is None:
             trace["vosk"] = {"status": "busy"}
-            return await self.accelerator.try_decode(audio)
-        free = await self.accelerator.try_decode(audio, profile="paired")
+            return await self.accelerator.try_decode(audio, **options)
+        free = await self.accelerator.try_decode(audio, profile="paired", **options)
         try:
             report = await asyncio.wait_for(asyncio.shield(job), timeout=.18)
         except Exception:
@@ -330,16 +368,16 @@ class SttRuntime:
         if any(isinstance(v, str) and (_QTSS_CREDIT.fullmatch(v.strip())
                                       or _ELLIPSIS_ONLY.fullmatch(v.strip())) for v in views):
             return ""
-        commands = getattr(self.observer.predict, "commands", ())
+        commands = getattr(observer.predict, "commands", ())
         supplemental = free == "" and report.get("status") == "candidate"
         if supplemental:
             # Silence is not a second vote. Only use the alternate view as a veto
             # or confirmation, never as the primary text on its own.
-            check = await self.accelerator.try_decode(audio, profile="speech_check")
+            check = await self.accelerator.try_decode(audio, profile="speech_check", **options)
         else:
             check = free
         chosen = select_command(report, check if check is not None else free, commands,
-                                supplemental=supplemental)
+                                supplemental=supplemental, language=lang)
         if chosen is not None:
             if chosen == CONFLICT:
                 trace["vosk_conflict"] = True
@@ -355,15 +393,18 @@ class SttRuntime:
         timing = {}
         result = None
         provider = profile.kind
+        lang = speech_language(language)
+        observer = self.observers.get(lang)
+        options = {"language": lang} if lang == "en" else {}
         try:
             if (trace is not None and self.accelerator and stage == "primary"
                     and profile.kind == "wyoming" and fmt.valid()
                     and 8000 <= len(audio) <= MAX_FIRST_PASS_BYTES and len(audio) % 2 == 0
-                    and (language or "").lower().replace("_", "-").split("-")[0] == "it"):
-                if simple and self.observer and len(audio) <= 5*32000:
-                    result = await self._paired(audio, trace)
+                    and lang in self.languages):
+                if simple and observer and len(audio) <= 5*32000:
+                    result = await self._paired(audio, trace, observer, lang, options)
                 else:
-                    result = await self.accelerator.try_decode(audio)
+                    result = await self.accelerator.try_decode(audio, **options)
                 timing["first_pass_ms"] = round((time.monotonic() - start) * 1000)
                 if isinstance(result, Disagreement):
                     fallback = self.config.fallback
@@ -387,13 +428,13 @@ class SttRuntime:
                 finally:
                     timing["primary_ms" if stage == "primary" else "fallback_ms"] = round(
                         (time.monotonic() - started) * 1000)
-                if trace and trace.get("vosk") and result:
+                if observer and trace and trace.get("vosk") and result:
                     # A missing introduction can send the utterance to Wyoming.
                     # Do not let a conflicting local reading bypass the veto.
                     from vosk_shadow import CONFLICT, select_command, short_form
-                    commands = getattr(self.observer.predict, "commands", ())
+                    commands = getattr(observer.predict, "commands", ())
                     if (short_form(result) in commands
-                            and select_command(trace["vosk"], result, commands) == CONFLICT):
+                            and select_command(trace["vosk"], result, commands, language=lang) == CONFLICT):
                         trace["vosk_conflict"] = True
                         provider, result = "vosk-conflict", CONFLICT
             # Neither a standalone subtitle credit nor ellipses should enter
@@ -402,6 +443,8 @@ class SttRuntime:
                 _QTSS_CREDIT.fullmatch(result.strip()) or _ELLIPSIS_ONLY.fullmatch(result)
             ):
                 result = ""
+            if lang == "en" and (trace or {}).get("vosk_conflict"):
+                return "[Unclear audio]"
             return result
         finally:
             event = {"stage": stage, "provider": provider,
@@ -422,24 +465,26 @@ class SttRuntime:
                       debug_epoch=None, trial=False):
         if trial and self.config.primary.kind != "wyoming":
             raise SttError("Voice trial requires local STT")
-        trace = {} if all(map(valid_ref, (session, turn, token))) else None
+        lang = speech_language(language)
+        observer = self.observers.get(lang)
+        trace = {"language": lang} if all(map(valid_ref, (session, turn, token))) else None
         result = None
         try:
             result = await self.run(self.config.primary, audio, fmt, language, "primary", trace=trace,
-                                    simple=self.simple_enabled and not trial and revision is not None)
+                                    simple=lang in self.active_languages and not trial and revision is not None)
         finally:
             if (debug_epoch is not None and trace is not None and fmt.valid()
                     and 0 < len(audio) <= MAX_AUDIO and len(audio) % 2 == 0):
                 sample = bytes(audio)
                 item_id = self.audio_debug.capture(debug_epoch, session, turn, sample, result, trace)
-                if (item_id and self.observer and self.config.primary.kind == "wyoming"
+                if (item_id and observer and self.config.primary.kind == "wyoming"
                         and 8000 <= len(sample) <= MAX_FIRST_PASS_BYTES
-                        and (language or "").lower().replace("_", "-").split("-")[0] == "it"):
+                        and lang in ("it", "en")):
                     try:
                         if "vosk" in trace:
                             self.audio_debug.set_vosk(item_id, trace["vosk"])
                         else:
-                            self.observer.submit(self.audio_debug, item_id, sample)
+                            observer.submit(self.audio_debug, item_id, sample)
                     except Exception:
                         self.audio_debug.set_vosk(item_id, {"status": "error"})
         if trial:
@@ -447,6 +492,7 @@ class SttRuntime:
         if result and (self.config.fallback or self.accelerator) and valid_ref(session):
             self.vault.put(turn, token, audio, fmt, session, retain=bool(self.config.fallback))
             record = self.vault.records[turn]
+            record.language = lang
             record.provider = trace["provider"]
             record.latency_ms = trace["latency_ms"]
             record.revision = revision

@@ -1,3 +1,4 @@
+# Modified for Assist Hybrid. Copyright 2026 Domenico Mattia Latrofa. Apache-2.0.
 """Local corrections to what the model is offered, on top of Home Assistant.
 
 Three independent things live here.

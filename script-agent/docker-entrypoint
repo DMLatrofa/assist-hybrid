@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
+# Modified for Assist Hybrid. Copyright 2026 Domenico Mattia Latrofa. Apache-2.0.
 set -euo pipefail
 
 if (( $# > 0 )) && [[ "$1" != -* ]]; then
     exec "$@"
 fi
 
-if [[ "${INSTALL_ITALIAN_SPEECH:-false}" == "true" ]]; then
+if [[ "${INSTALL_ITALIAN_SPEECH:-false}" == "true" || "${INSTALL_ENGLISH_SPEECH:-false}" == "true" ]]; then
     /usr/src/.venv/bin/python /usr/src/provision.py
 fi
 

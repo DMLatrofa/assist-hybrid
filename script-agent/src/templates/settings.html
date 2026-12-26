@@ -1,3 +1,4 @@
+{# Modified for Assist Hybrid. Copyright 2026 Domenico Mattia Latrofa. Apache-2.0. #}
 {% extends "base.html" %}
 {% block heading %}Settings{% endblock %}
 
@@ -31,8 +32,8 @@
 <section class="card">
   <div class="card-body">
     <h2>Provider profiles</h2>
-    {% if italian_stt %}
-    <p><strong>Italian · Local Parakeet active</strong> for short voice requests.
+    {% if speech_languages %}
+    <p><strong>Local Parakeet active · {{ speech_languages|join(', ')|upper }}</strong> for short voice requests.
     When two readings disagree, Assist asks for clarification first. With DeepSeek fallback enabled,
     it can send both recordings if the same request remains unclear. Local Wyoming remains available.
     Diagnostics shows which engine supplied the transcript.</p>

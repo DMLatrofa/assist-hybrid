@@ -1,3 +1,4 @@
+{# Modified for Assist Hybrid. Copyright 2026 Domenico Mattia Latrofa. Apache-2.0. #}
 {% extends "base.html" %}
 {% block title %}Assist Hybrid - Test{% endblock %}
 {% block heading %}Test a command{% endblock %}
@@ -76,6 +77,7 @@ on a successful result to execute it.</p>
     <h2>Audio clarification simulation</h2>
     <p class="muted">Use mono 16 kHz 16-bit PCM WAV files, up to 30 seconds each. No scripts run. API profiles may send audio to the configured endpoint.</p>
     <form id="audio-test">
+      <label>Speech language <select name="language"><option value="en">English</option><option value="it">Italian</option></select></label>
       <label>First recording <input type="file" name="first" accept=".wav,audio/wav" required></label>
       <label>Second recording <input type="file" name="second" accept=".wav,audio/wav"></label>
       <label>Typed answer instead <input name="answer" maxlength="4000"></label>

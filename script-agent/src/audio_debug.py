@@ -114,7 +114,7 @@ class AudioDebug:
             item_id = secrets.token_urlsafe(18)
             disagreement = trace.get("disagreement")
             readings = [r[:400] for r in disagreement.readings] if disagreement else []
-            info = dict(id=item_id, time=int(time.time()), duration_ms=round(len(audio)/32),
+            info = dict(id=item_id, language=trace.get("language", "it"), time=int(time.time()), duration_ms=round(len(audio)/32),
                         provider=trace.get("provider"), latency_ms=trace.get("latency_ms"),
                         transcript=transcript[:400] if transcript and not disagreement else "",
                         readings=readings, reference="", outcome="",
@@ -170,16 +170,16 @@ class AudioDebug:
                 item = self._samples.get(item_id)
                 if not item:
                     raise KeyError(item_id)
-                return item[1], item[2]["reference"]
+                return item[1], item[2]["reference"], item[2]["language"]
 
-        audio, reference = current()
+        audio, reference, language = current()
         expected = _words(reference)
         if not engine or not expected or not 8000 <= len(audio) <= MAX_FIRST_PASS_BYTES:
             raise ValueError("No local replay available")
         profiles = {}
         for profile in ("raw", "gain", "live"):
             start = time.monotonic()
-            result = engine.replay(audio, profile)
+            result = engine.replay(audio, profile, **({"language": language} if language != "it" else {}))
             elapsed = round(1000 * (time.monotonic() - start))
             if current()[1] != reference:
                 raise ValueError("Reference changed")

@@ -1,6 +1,54 @@
 Assist Hybrid
-Based on Script Agent from OHF-Voice/apps, Apache License 2.0
+Copyright 2026 Domenico Mattia Latrofa for original contributions and modifications.
+
+Distributed under the Apache License, Version 2.0. See LICENSE.
+This project includes Script Agent code from OHF-Voice/apps.
+Upstream revision and source
 https://github.com/OHF-Voice/apps/tree/f7ca08e9b60206f15fbdd118608b01210b36e26d/script-agent
-Modified by the Assist Hybrid contributors. Changes include orchestration, Italian
-speech recognition, command validation, web UI, the HA bridge and deployment.
+
 Home Assistant and Wyoming are independent projects. No endorsement is implied.
+External speech models, language models and dependencies have their own terms.
+
+Files with upstream material modified for Assist Hybrid
+  script-agent/.dockerignore
+  script-agent/.gitignore
+  script-agent/Dockerfile
+  script-agent/docker-entrypoint
+  script-agent/requirements.txt
+  script-agent/src/app.py
+  script-agent/src/const.py
+  script-agent/src/gemma4_recognizer.py
+  script-agent/src/hass_api.py
+  script-agent/src/intent_server.py
+  script-agent/src/models.py
+  script-agent/src/overrides.py
+  script-agent/src/templates/base.html
+  script-agent/src/templates/benchmark.html
+  script-agent/src/templates/home.html
+  script-agent/src/templates/names.html
+  script-agent/src/templates/names_field.html
+  script-agent/src/templates/settings.html
+  script-agent/src/templates/test.html
+  script-agent/src/tool_mapping.py
+  script-agent/src/web_server.py
+  script-agent/tests/test_gemma4_recognizer.py
+  script-agent/tests/test_hass_api.py
+  script-agent/tests/test_release.py
+  script-agent/tests/test_web_server.py
+
+Unmodified upstream files
+  script-agent/blueprints/create_calendar_event.yaml
+  script-agent/blueprints/entity_on_off.yaml
+  script-agent/blueprints/get_date.yaml
+  script-agent/blueprints/get_time.yaml
+  script-agent/blueprints/lights_on_off.yaml
+  script-agent/blueprints/multiple_area_lights.yaml
+  script-agent/blueprints/multiple_entities_on_off.yaml
+  script-agent/blueprints/play_music.yaml
+  script-agent/blueprints/selector_showcase.yaml
+  script-agent/requirements.llama.txt
+  script-agent/src/benchmark.py
+  script-agent/src/benchmark.yaml
+  script-agent/src/util.py
+  script-agent/tests/test_intent_server.py
+  script-agent/tests/test_tool_mapping.py

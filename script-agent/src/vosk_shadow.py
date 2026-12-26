@@ -53,13 +53,27 @@ def _supports(command, reading, commands):
     return bool(heater and command == verb + " termosifone " + heater[1])
 
 
-def select_command(report, free, commands, *, supplemental=False):
+def select_command(report, free, commands, *, supplemental=False, language="it"):
     """None keeps ordinary STT. A conflict is carried separately from executable text."""
     if free is None or not report:
         return None
     text = report.get("text", "")
     readings = free.readings if isinstance(free, Disagreement) else (free,)
     readings = [r for r in readings if r and r.strip()]
+    if language == "en":
+        # No phonetic substitution. Never drop a qualification from either view.
+        normalized = [_normalized(r) for r in readings]
+        if report.get("status") == "candidate" and text in commands:
+            if not normalized or any(value != text for value in normalized):
+                return CONFLICT
+            if len(normalized) == 1 and isinstance(free, Disagreement) and not supplemental:
+                return CONFLICT
+            return text if report.get("confidence", 0) >= .95 else None
+        if any(value in commands for value in normalized) and (
+                (text in commands and text not in normalized)
+                or re.search(r"\b(not|don't|never|cancel|if|when|later|minutes|and|or|except|without)\b", text)):
+            return CONFLICT
+        return None
     if isinstance(free, str) and short_form(free) == text and _normalized(free) != text:
         # A named lamp can differ from the preferred lamp of the room.
         return None
@@ -81,14 +95,17 @@ def select_command(report, free, commands, *, supplemental=False):
     if supplemental and isinstance(free, Disagreement) and len(readings) == 1:
         return text if _normalized(readings[0]) == text else CONFLICT
     if text.startswith("spegni ") and any(_normalized(r) == text for r in readings):
-        readings = [text if _normalized(r) == "segni " + text[7:] else r for r in readings]
+        readings = [text if _normalized(r) in {"segni " + text[7:], "spenni " + text[7:]} else r for r in readings]
     if not readings or not all(_supports(text, r, commands) for r in readings):
         return CONFLICT
     return text
 
 
-def vocabulary(state):
+def vocabulary(state, language="it"):
     """Match complete shortcuts against the current local routing tables."""
+    if language == "en":
+        from english_commands import vocabulary as english_vocabulary
+        return english_vocabulary(state, LightFastPath())
     lights = set(_MAIN_LIGHTS) | {"fuori", "esterno", "studio obby"}
     for entry in getattr(getattr(state, "overrides", None), "room_lights", {}).values():
         lights.update(entry.get("aliases", []))
@@ -124,7 +141,8 @@ def vocabulary(state):
 
 class Decoder:
     """One optional isolated CPU worker. Never import native code in Hybrid."""
-    def __init__(self, state, directory):
+    def __init__(self, state, directory, language="it"):
+        self.language = language
         self.state, self.directory = state, directory
         self.process = self.idle = self.revision = None
         self.keep_warm = False
@@ -136,7 +154,7 @@ class Decoder:
 
     async def probe(self):
         # A separate event loop in the admin thread must not use the live pipes.
-        temporary = Decoder(self.state, self.directory)
+        temporary = Decoder(self.state, self.directory, self.language)
         try:
             async with asyncio.timeout(6):
                 result = await temporary(bytes(32000))
@@ -165,14 +183,14 @@ class Decoder:
         try:
             revision = self._revision()
             if revision != self.revision:
-                self.commands = await asyncio.to_thread(vocabulary, self.state)
+                self.commands = await asyncio.to_thread(vocabulary, self.state, self.language)
                 self.revision = revision
             if not self.commands or len(self.commands) > 1024:
                 return dict(status="unavailable")
             if not self.process or self.process.returncode is not None:
                 self.process = await asyncio.create_subprocess_exec(
                     sys.executable, "-I", "-B", str(Path(__file__).with_name("vosk_worker.py")),
-                    str(self.directory.resolve()), stdin=asyncio.subprocess.PIPE,
+                    str(self.directory.resolve()), self.language, stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                     env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"})
             proc = self.process

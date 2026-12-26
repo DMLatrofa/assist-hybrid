@@ -1,3 +1,4 @@
+# Modified for Assist Hybrid. Copyright 2026 Domenico Mattia Latrofa. Apache-2.0.
 import pickle
 import re
 import sys

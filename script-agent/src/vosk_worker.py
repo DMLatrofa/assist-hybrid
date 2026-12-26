@@ -12,6 +12,15 @@ import time
 MODEL = "vosk-model-small-it-0.22"
 LIB_SHA = "85c4654de3acdeb99abab86eeb2a6e603927d37089597c0fcc33d8638dc2ccaf"
 MODEL_SHA = "a76e03339e76020a857859759edfb7ca9bc3860de2a0831a1b3fff8df40a61fe"
+MODELS = {
+    "it": (MODEL, MODEL_SHA),
+    "en": ("vosk-model-small-en-us-0.15", "3c616e64d2d39b4a68272d93a081b7ed5a77cad3a55566d3b2ad4aaf2fd87587"),
+}
+EN_CONTEXT = ["do not turn off", "don't turn on", "do not switch on", "never turn off",
+              "if it is dark", "in ten minutes", "and then", "[unk]"] + (
+    "not do don't no cancel never if when later tomorrow minutes after delay or and then except "
+    "without stop wait only all lights light heater heating radiator fan switch television "
+    "brightness percent please the in at of bedroom living room kitchen").split()
 # These are listening alternatives only. Missing words must not turn a
 # conditional, delayed or compound request into a confident short command.
 CONTEXT = [
@@ -31,8 +40,9 @@ def _digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(directory):
-    model = directory / MODEL
+def verify(directory, language="it"):
+    name, expected = MODELS[language]
+    model = directory / name
     if (directory.is_symlink() or model.is_symlink() or
             _digest(directory / "libvosk.so") != LIB_SHA):
         raise ValueError("Unexpected Vosk runtime")
@@ -42,8 +52,8 @@ def verify(directory):
             raise ValueError("Invalid asset")
         if not path.is_dir():
             digest.update(f"{_digest(path)}  {path.relative_to(directory).as_posix()}\n".encode())
-    if digest.hexdigest() != MODEL_SHA:
-        raise ValueError("Unexpected Italian model")
+    if digest.hexdigest() != expected:
+        raise ValueError("Unexpected Vosk model")
 
 
 def _pcm(audio):
@@ -124,8 +134,9 @@ def assess(audio, result, allowed):
 
 class Engine:
     """Small binding to the offline Vosk C API. One model per worker."""
-    def __init__(self, directory):
-        verify(directory)
+    def __init__(self, directory, language="it"):
+        verify(directory, language)
+        self.context = EN_CONTEXT if language == "en" else CONTEXT
         library = ct.CDLL(str(directory / "libvosk.so"))
         ptr, string, integer = ct.c_void_p, ct.c_char_p, ct.c_int
 
@@ -135,7 +146,7 @@ class Engine:
             return fn
 
         bind("set_log_level", None, integer)(-1)
-        self.model = bind("model_new", ptr, string)(os.fsencode(directory / MODEL))
+        self.model = bind("model_new", ptr, string)(os.fsencode(directory / MODELS[language][0]))
         if not self.model:
             raise ValueError("Model unavailable")
         self.find = bind("model_find_word", integer, ptr, string)
@@ -147,12 +158,12 @@ class Engine:
 
     def decode(self, audio, phrases):
         start = time.monotonic()
-        known = {w for phrase in [*phrases, *CONTEXT] for w in phrase.split()
+        known = {w for phrase in [*phrases, *self.context] for w in phrase.split()
                  if self.find(self.model, w.encode()) >= 0}
         allowed = [s for s in phrases if set(s.split()) <= known]
         if not allowed:
             return dict(status="unavailable")
-        grammar = allowed + [s for s in CONTEXT if set(s.split()) <= known]
+        grammar = allowed + [s for s in self.context if set(s.split()) <= known]
         config = json.dumps(grammar, ensure_ascii=False).encode()
         rec = self.create(self.model, 16000, config)
         if not rec:
@@ -174,7 +185,7 @@ class Engine:
 
 if __name__ == "__main__":
     os.nice(7)
-    engine = Engine(Path(sys.argv[1]))
+    engine = Engine(Path(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else "it")
     while line := sys.stdin.buffer.readline(131072):
         length, commands = json.loads(line)
         if not 8000 <= length <= 480000 or length % 2 or not 1 <= len(commands) <= 1024:

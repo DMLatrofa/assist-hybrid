@@ -9,6 +9,8 @@ from decimal import Decimal
 
 import aiohttp
 
+import status_queries
+
 from hass_api import HomeAssistantError, ServiceDispatchError
 
 LED_ENTITY = "switch.led_cucina"
@@ -157,6 +159,10 @@ def recognize_home_extra(text, language):
     """Recognize a complete command and reserve shopping turns for local handling."""
     clean = _clean(text)
     phrase = clean.casefold()
+    lang = (language or "").lower().replace("_", "-").split("-")[0]
+    status = status_queries.question(phrase, lang)
+    if status:
+        return HomeExtra("status", "", f"{lang}/{status}")
     privacy_text = "".join(char for char in phrase if unicodedata.category(char) != "Cf")
     shopping = bool(_LIST_MENTION.search(re.sub(r"[^\w]+", " ", privacy_text)))
     if (language or "").lower().replace("_", "-").split("-")[0] != "it":
@@ -354,6 +360,15 @@ def _spoken_calendar(stamp: datetime, kind: str) -> str:
 
 async def execute_home_extra(state, request, *, dry_run=False, can_send=None):
     """Run a local request once, with no writes or private reads during simulation."""
+    if request.kind == "status":
+        lang, kind = request.value.split("/")
+        if dry_run:
+            return HomeExtraResult("Status check preview." if lang == "en" else "Simulazione della lettura degli stati.")
+        try:
+            return HomeExtraResult(await status_queries.read_status(state, kind, lang, LED_ENTITY))
+        except _HOME_ERRORS:
+            return HomeExtraResult("I can't check the devices right now." if lang == "en" else
+                                   "Non riesco a leggere gli stati in questo momento.", "status-unavailable")
     if request.kind in _CLOCK_QUESTIONS:
         # A fixed template reads only the clock. The tester can use the same path.
         try:

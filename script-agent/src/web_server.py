@@ -1,3 +1,4 @@
+# Modified for Assist Hybrid. Copyright 2026 Domenico Mattia Latrofa. Apache-2.0.
 import asyncio
 import copy
 from dataclasses import asdict, dataclass
@@ -453,7 +454,7 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
         return render_template(
             "settings.html",
             model=model,
-            italian_stt=bool(getattr(getattr(state, "stt_runtime", None), "accelerator", None)),
+            speech_languages=sorted(getattr(getattr(state, "stt_runtime", None), "languages", ())),
             provider_enabled=hasattr(state, "provider_path"),
             remote_model=isinstance(state.recognizer, __import__("providers").ToolAdapter),
             context_mode="fixed" if state.recognizer.n_ctx is not None else "automatic",
@@ -860,6 +861,9 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
             if request.form.get("allow_remote") != "yes":
                 return jsonify({"error": "Explicit API audio consent required"}), 400
         try:
+            language = request.form.get("language", "it")
+            if language not in ("en", "it"):
+                raise ValueError()
             samples = []
             for name in ("first", "second"):
                 upload = request.files.get(name)
@@ -891,14 +895,14 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                     if audio is None and (not i or not typed):
                         break
                     turn, token = secrets.token_urlsafe(24), secrets.token_urlsafe(32)
-                    text = (await speech.primary(turn, token, audio, AudioFormat(), "it", session,
+                    text = (await speech.primary(turn, token, audio, AudioFormat(), language, session,
                                                  revision=isolated.configuration_revision)
                             if audio is not None else typed)
                     if audio is not None and not text:
                         results.append({"transcript": "", "kind": "no-speech", "response": "",
                                         "issues": ["no-speech"], "stt": {}})
                         break
-                    plan = await coord.handle(session, text, "it", turn_id=turn,
+                    plan = await coord.handle(session, text, language, turn_id=turn,
                                               dry_run=True, audio_token=token if audio is not None else None)
                     results.append({"transcript": text, "kind": plan.kind, "response": plan.text,
                                     "issues": plan.issues, "stt": plan.stt})
@@ -1210,7 +1214,8 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
         debug = getattr(getattr(state, "stt_runtime", None), "audio_debug", None)
         if debug is None:
             return jsonify(error="STT unavailable"), 503
-        observer = getattr(state.stt_runtime, "observer", None)
+        observers = getattr(state.stt_runtime, "observers", {})
+        observer = getattr(state.stt_runtime, "observer", None) or observers.get("en")
         check = None
         if request.method == "POST":
             data = request.get_json(silent=True) or {}
@@ -1259,7 +1264,8 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                 return jsonify(error="Invalid action"), 400
         snapshot = debug.snapshot()
         snapshot["observing"] = bool(observer)
-        snapshot["simple_enabled"] = bool(getattr(state.stt_runtime, "simple_enabled", False))
+        snapshot["simple_enabled"] = bool(getattr(state.stt_runtime, "active_languages", ()))
+        snapshot["active_languages"] = sorted(getattr(state.stt_runtime, "active_languages", ()))
         if check is not None:
             snapshot["check"] = check
         return jsonify(redact_content(snapshot))

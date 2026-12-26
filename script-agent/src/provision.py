@@ -1,4 +1,4 @@
-"""Install verified Italian speech assets at first boot. Never access a home recording."""
+"""Install verified English and Italian speech assets at first boot. Never access a home recording."""
 import asyncio
 import fcntl
 import hashlib
@@ -13,7 +13,7 @@ import urllib.request
 from zipfile import ZipFile
 
 import numpy as np
-from italian_stt import MODEL_FILES, verify_model
+from italian_stt import MODEL_FILES, PROMPTS, model_dir, verify_model
 from providers import ProviderConfig, _is_lan
 import vosk_worker
 
@@ -22,6 +22,8 @@ PARAKEET = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/
             "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d")
 VOSK = ("https://alphacephei.com/vosk/models/vosk-model-small-it-0.22.zip",
         "9ec65e75861d1c6c2e457cccd932705340dcdf233f5b239f00733b4de0bf3267")
+VOSK_EN = ("https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip",
+           "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498")
 WHEEL = ("https://files.pythonhosted.org/packages/fc/ca/83398cfcd557360a3d7b2d732aee1c5f6999f68618d1645f38d53e14c9ff/"
          "vosk-0.3.45-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.whl",
          "25e025093c4399d7278f543568ed8cc5460ac3a4bf48c23673ace1e25d26619f")
@@ -72,9 +74,6 @@ async def synthesize(host, port, text):
 
 
 def parakeet(work, target):
-    host = os.environ.get("PIPER_IP", "")
-    if not _is_lan(host):
-        raise ValueError("Set PIPER_IP to a private IPv4 address running Italian Wyoming Piper")
     with tarfile.open(fetch(PARAKEET, work / "asr.tar.bz2"), "r|bz2") as bundle:
         for member in bundle:
             name = Path(member.name).name
@@ -82,8 +81,16 @@ def parakeet(work, target):
                 with bundle.extractfile(member) as src, (target / name).open("xb") as dst:
                     shutil.copyfileobj(src, dst)
     verify_model(target)
-    for name, phrase in (("ciao-assistente", "Ciao, assistente."), ("italiano", "Ti parlo in italiano.")):
-        pcm = asyncio.run(synthesize(host, int(os.getenv("PIPER_PORT", "10200")), phrase))
+
+
+def prompts(target, language):
+    prefix = "PIPER_EN" if language == "en" else "PIPER"
+    host = os.environ.get(prefix + "_IP", "")
+    if not _is_lan(host):
+        raise ValueError(f"Set {prefix}_IP to a private IP running {language} Wyoming Piper")
+    port = int(os.getenv(prefix + "_PORT", "10200"))
+    for name, phrase in PROMPTS[language]:
+        pcm = asyncio.run(synthesize(host, port, phrase))
         active = np.flatnonzero(np.abs(pcm) > .01)
         if not active.size:
             raise ValueError("Piper returned silence")
@@ -91,27 +98,32 @@ def parakeet(work, target):
         if not 3200 <= clip.size <= 32000 or not np.isfinite(clip).all() or np.max(np.abs(clip)) > 1:
             raise ValueError("Invalid introduction")
         np.save(target / (name + ".npy"), clip, allow_pickle=False)
-    (target / "enabled").touch()
 
 
-def vosk(work, target):
+def vosk(work, target, language="it"):
     with ZipFile(fetch(WHEEL, work / "wheel.zip")) as wheel:
         (target / "libvosk.so").write_bytes(wheel.read("vosk/libvosk.so"))
-    with ZipFile(fetch(VOSK, work / "it.zip")) as bundle:
+    spec = VOSK_EN if language == "en" else VOSK
+    with ZipFile(fetch(spec, work / (language + ".zip"))) as bundle:
         for member in bundle.infolist():
             parts = Path(member.filename).parts
-            if not parts or parts[0] != vosk_worker.MODEL or ".." in parts:
+            if not parts or parts[0] != vosk_worker.MODELS[language][0] or ".." in parts:
                 raise ValueError("Unexpected Vosk archive path")
             if not member.is_dir():
                 path = target.joinpath(*parts)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with bundle.open(member) as src, path.open("xb") as dst:
                     shutil.copyfileobj(src, dst)
-    vosk_worker.verify(target)
+    vosk_worker.verify(target, language)
     (target / "simple.enabled").touch()
 
 
-def install(data):
+def requested_languages():
+    return [lang for lang, flag in (("en", "INSTALL_ENGLISH_SPEECH"), ("it", "INSTALL_ITALIAN_SPEECH"))
+            if os.environ.get(flag) == "true"]
+
+
+def install(data, languages=None):
     import sherpa_onnx  # noqa: F401
     if platform.machine() != "x86_64":
         raise RuntimeError("The bundled Vosk installer requires Linux x86-64")
@@ -122,19 +134,39 @@ def install(data):
     profile = ProviderConfig.parse(json.loads(cfg.read_text()) if existing else initial)
     if profile.stt.primary.kind != "wyoming":
         raise ValueError("Set the primary STT to a local Wyoming server before provisioning")
-    for folder, prepare, check in (("parakeet-it", parakeet, verify_model),
-                                    ("vosk-it", vosk, vosk_worker.verify)):
-        dest = data / folder
-        if dest.is_symlink():
-            raise ValueError("Model folder must not be a symlink")
-        if dest.exists():
-            check(dest)
-            continue
+    if languages is None:
+        languages = requested_languages()
+    if not languages:
+        return
+    root = model_dir(data)
+    if root.is_symlink():
+        raise ValueError("Unexpected Parakeet symlink")
+    if root.exists():
+        verify_model(root)
+    else:
         with tempfile.TemporaryDirectory(dir=data, prefix=".models-") as tmp:
-            stage = Path(tmp) / folder
+            stage = Path(tmp) / root.name
             stage.mkdir()
-            prepare(Path(tmp), stage)
-            stage.rename(dest)
+            parakeet(Path(tmp), stage)
+            stage.rename(root)
+    for lang in languages:
+        flag = root / ("enabled" if lang == "it" else "en.enabled")
+        if not flag.is_file() or not all((root / (stem + ".npy")).is_file() for stem, _ in PROMPTS[lang]):
+            with tempfile.TemporaryDirectory(dir=data, prefix=".prompts-") as tmp:
+                prompts(Path(tmp), lang)
+                for stem, _ in PROMPTS[lang]:
+                    name = stem + ".npy"
+                    (Path(tmp) / name).replace(root / name)
+        dest = data / ("vosk-" + lang)
+        if dest.exists() or dest.is_symlink():
+            vosk_worker.verify(dest, lang)
+        else:
+            with tempfile.TemporaryDirectory(dir=data, prefix=".models-") as tmp:
+                stage = Path(tmp) / dest.name
+                stage.mkdir()
+                vosk(Path(tmp), stage, lang)
+                stage.rename(dest)
+        flag.touch(exist_ok=True)
     if not existing:
         profile.save(cfg)
 

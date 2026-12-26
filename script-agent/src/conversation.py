@@ -20,6 +20,7 @@ from diagnostics import measure, trace_turn
 from fast_intents import LightFastPath, is_light_reference, light_repetition
 from named_devices import _CORRIDOR_GROUP, _CORRIDOR_MEMBERS, _MAIN_LIGHTS
 import room_lights
+import english_commands
 import studio_white
 import studio_palette
 import light_levels
@@ -38,7 +39,7 @@ from italian_dictionary import (Suggestion, agreed_heating, agreed_room_light,
                                 suggest_heating, suggest_light, uncertain_pronoun)
 from providers import ProviderError, chat_reply, route_request, redact_content, routing_alias_text
 from tool_mapping import HomeGeometry, MappedCall
-from stt import SttError, SttUnavailable
+from stt import SttError, SttUnavailable, speech_language
 from action_validation import (DirectLight, TemperatureCommand, _domains, _group_leaves, catalog_aliases, direct_light_request,
                                clarification_base, clarification_slots, compatible_correction,
                                corrected_command, has_climate_qualifier, has_target_qualifier,
@@ -740,27 +741,17 @@ class ConversationCoordinator:
                     return Plan("reply", "The Home Assistant clock is unavailable.", issues=["clock-unavailable"])
                 pattern = "%H:%M" if "time" in text.lower() else "%A, %B %d, %Y"
                 return Plan("reply", stamp.strftime(pattern), source="clock")
-            light = re.fullmatch(r"(?:turn|switch) (on|off) (?:the )?([a-z]+(?: [a-z]+)*?)(?: light)?[.!]?",
-                                 text.casefold())
-            if light:
-                action, room = light.groups()
-                catalog = self._catalog()
-                command = ("accendi " if action == "on" else "spegni ") + room
-                configured, route = room_lights.match(catalog, command, exact_name=room)
-                if configured:
-                    if (not route or
-                            set(room.split()) & {"and", "or", "then", "except", "not", "never",
-                                                 "if", "unless", "without", "turn", "switch"}):
-                        return Plan("clarify", "Which room did you mean?", issues=["ambiguous-target"])
-                    match = self.light_path.recognize(catalog, command, "it")
-                    if not match or match.target != route.target:
-                        return Plan("clarify", "Which light did you mean?", issues=["ambiguous-target"])
-                    plan = self._validate(catalog, command, [match.proposal], satellite, language, (), match)
-                    if plan.kind == "action":
-                        plan.text = f"Preview — turn {action} the {room} light."
-                    else:
-                        plan.text = "Please specify the light and action."
-                    return plan
+            if re.search(r"\b(?:do not|don't|don’t|never|not|unless|without)\b", text, re.I):
+                return Plan("reply", "No action taken.", issues=["negated-or-conditional"])
+            catalog = self._catalog()
+            requested, match = english_commands.resolve(catalog, self.light_path, text)
+            if requested:
+                if not match:
+                    return Plan("clarify", "Which room and device did you mean?", issues=["ambiguous-target"])
+                plan = self._validate(catalog, match.text, [match.proposal], satellite, language, (), match)
+                plan.text = ("Preview — " + text.rstrip(".!").lower() + "." if plan.kind == "action"
+                             else "Please specify the device and action.")
+                return plan
         if _CANCEL.fullmatch(text) or is_cancel(text, language):
             return Plan("cancelled", "Va bene, annullato.")
         if not session.pending and batch.YES.fullmatch(text):
@@ -1274,6 +1265,12 @@ class ConversationCoordinator:
                          vault.bind(conversation_id, turn_id, audio_token))
             snapshot = self._snapshot()
             record = vault.get(conversation_id, turn_id) if bound else None
+            lang = speech_language(language)
+            if record and record.language and record.language != lang:
+                vault.discard(conversation_id, session.pending_audio, turn_id)
+                session.abandon_pending()
+                return Plan("clarify", "Please repeat the command." if lang == "en" else
+                            "Puoi ripetere il comando?", issues=["language-changed"])
             doubt = record.disagreement if record else None
             if audio_token and getattr(runtime, "accelerator", None):
                 # The alias catalog may change between the separate STT and
@@ -1290,13 +1287,17 @@ class ConversationCoordinator:
                 if (not record.vosk_conflict and text == record.vosk_text
                         and not session.pending_alias and not is_alias_request(text)):
                     catalog = self._catalog()
-                    simple = (heating.heating_match(catalog, text, language)
-                              or self.light_path.recognize(catalog, text, language))
+                    if lang == "en":
+                        _, simple = english_commands.resolve(catalog, self.light_path, text)
+                    else:
+                        simple = (heating.heating_match(catalog, text, language)
+                                  or self.light_path.recognize(catalog, text, language))
                 if not simple or (simple.proposal[0] != heating.CONTROL
                                   and not simple.target.startswith("light.")):
                     vault.discard(conversation_id, session.pending_audio, turn_id)
                     session.abandon_pending()
-                    return Plan("clarify", "Non ho capito bene. Puoi ripetere il comando completo?",
+                    return Plan("clarify", "Please repeat the full command." if lang == "en" else
+                                "Non ho capito bene. Puoi ripetere il comando completo?",
                                 issues=["stt-disagreement"], source="vosk")
             if doubt and session.pending_alias:
                 vault.discard(conversation_id, session.pending_audio, turn_id)
@@ -1455,6 +1456,9 @@ class ConversationCoordinator:
                     plan = self._validate(self._catalog(), simple.text, [simple.proposal],
                                           satellite, language, (), simple)
                     plan.source = "vosk"
+                    if lang == "en":
+                        plan.text = ("Preview — " + text + "." if plan.kind == "action"
+                                     else "Please repeat the full command.")
                 elif compound:
                     plan = compound
                 elif related and (doubt or not _restates_action(session.pending, text)):
@@ -1616,6 +1620,9 @@ class ConversationCoordinator:
                             elif call.tool_id == heating.CONTROL:
                                 mode = "attivato" if receipt.heating_enabled else "disattivato"
                                 plan.text = f"Controllo del riscaldamento {mode}."
+                                if lang == "en":
+                                    plan.text = ("Heating enabled." if receipt.heating_enabled
+                                                 else "Heating disabled.")
                         if "partial-availability" in plan.issues:
                             plan.text += " Alcune luci risultavano non disponibili."
                 if plan.source == "batch-run" and plan.results:

@@ -211,7 +211,7 @@ document.addEventListener("DOMContentLoaded", () => {
       reset();
       items = state.items;
       el("mode").textContent = state.simple_enabled ?
-        "Vosk is active for short commands and only observes during a protected trial." :
+        "Vosk is active for short commands (" + state.active_languages.join(", ").toUpperCase() + ") and only observes during a protected trial." :
         state.observing ? "Vosk observation mode." : "";
       clearInterval(countdown);
       el("trial").hidden = state.enabled;
@@ -268,8 +268,8 @@ document.addEventListener("DOMContentLoaded", () => {
         pair.primary_exact + " · Vosk exact matches " + pair.exact +
         " · Possible Vosk short commands " + pair.candidates :
         "Vosk observation mode. Label examples to compare the two recognizers.";
-      for (const verb of ["accendi", "spegni"]) {
-        const group = items.filter(item => item.reference.toLowerCase().split(/\s+/)[0] === verb);
+      for (const verb of ["turn on", "turn off", "switch on", "switch off", "accendi", "spegni"]) {
+        const group = items.filter(item => item.reference.toLowerCase().startsWith(verb + " "));
         if (!group.length) continue;
         const average = key => {
           const values = group.map(item => item[key]).filter(Number.isFinite);

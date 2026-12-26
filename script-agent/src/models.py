@@ -1,3 +1,4 @@
+# Modified for Assist Hybrid. Copyright 2026 Domenico Mattia Latrofa. Apache-2.0.
 """Basic versions of Home Assistant models."""
 
 import itertools

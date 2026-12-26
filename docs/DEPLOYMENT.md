@@ -18,27 +18,35 @@ Edit `script-agent/cpu.env` before starting. Set `SCRIPT_AGENT_HASS_API` to the 
 | `SCRIPT_AGENT_WYOMING_BIND` | `127.0.0.1` | Change to the Docker host's private IP for a separate HA machine |
 | `SCRIPT_AGENT_WYOMING_PORT` | `10526` | Port the bridge will use |
 | `SCRIPT_AGENT_ALLOW_MODEL_DOWNLOAD` | `true` | Allow the initial local Gemma download |
+| `INSTALL_ENGLISH_SPEECH` | `false` | Provision English speech models at startup |
 | `INSTALL_ITALIAN_SPEECH` | `false` | Provision Italian speech models at startup |
 
 Restrict Wyoming to the Home Assistant host using network rules that apply to Docker-published ports. This protocol carries commands without dashboard authentication. Keep the dashboard on loopback. For remote administration use an SSH tunnel, for example `ssh -L 15026:127.0.0.1:15026 user@docker-host`.
 
 ## 2. Choose a speech path
 
-**Existing speech recognition**. Leave the installer off. Keep the existing Home Assistant speech-to-text engine in the new pipeline. This is the simplest starting point for English.
+For the simplest installation, leave both speech flags off and use your existing speech recognition service in Home Assistant.
 
-**Reference Italian setup**. Before the first start, set the following values in `script-agent/cpu.env`. Replace both example IP addresses. Run an Italian Wyoming Piper voice and a local Wyoming recognizer such as Whisper separately.
+**Local English and Italian**. Enable either or both languages in `script-agent/cpu.env`. The two languages share the Parakeet TDT 0.6B v3 int8 weights and a multilingual Wyoming recognizer such as Whisper. Each language needs its own Wyoming Piper voice for the initial setup. Use private addresses reachable from the container. The following example runs the two voices on different ports.
 
 ```dotenv
 SCRIPT_AGENT_WITH_PARAKEET=true
+INSTALL_ENGLISH_SPEECH=true
+PIPER_EN_IP=192.168.10.20
+PIPER_EN_PORT=10201
 INSTALL_ITALIAN_SPEECH=true
 PIPER_IP=192.168.10.20
 PIPER_PORT=10200
 WYOMING_STT=tcp://192.168.10.21:10300
 ```
 
-The [installer](../script-agent/src/provision.py) downloads Parakeet TDT 0.6B v3 int8, Vosk small Italian and its native runtime. It verifies the downloads, asks Piper to synthesize two short Italian prompts and stores the resulting assets in the data volume. These are synthetic samples. No voice enrollment is needed. The downloads have their own licenses and terms.
+For English only, leave `INSTALL_ITALIAN_SPEECH=false` and omit the Italian Piper address. For Italian only, leave `INSTALL_ENGLISH_SPEECH=false` and omit the English Piper address. The flags provision files on startup. Turning a flag off leaves previously installed assets in place. To bypass the local stack, select a different STT entity in the Assist pipeline.
 
-On an existing volume the installer keeps the current provider configuration. First select a primary Wyoming STT endpoint in **Settings** and save. Changing `WYOMING_STT` alone cannot overwrite saved settings. The Italian models are optional. If you skip them, keep using your existing STT engine.
+The [installer](../script-agent/src/provision.py) checks the downloads and asks Piper to generate two short introductions per language. No enrollment or household recordings are needed. It verifies the shared weights on restart and reuses the prompts. Existing Italian installations keep the original model directory. The Vosk workers load separate [small models](https://alphacephei.com/vosk/models) for US English 0.15 and Italian 0.22. External models and dependencies have their own licensing terms.
+
+On an existing provider profile, select a local Wyoming primary STT in **Settings** first. Changing `WYOMING_STT` alone cannot overwrite a saved endpoint. Use a multilingual model on the fallback server and allow the client to choose the language. A fixed-language Whisper instance cannot serve both pipelines.
+
+**How a request is processed**. For eligible mono PCM16 audio at 16 kHz, the bridge passes the pipeline language to the assistant. Parakeet reads requests up to 15 seconds twice with different introductions. For short requests up to five seconds Vosk can corroborate an exact light or heating command from the configured catalog. Conflicting commands require clarification. Audio outside the local fast path or a failed decoder can use the configured Wyoming service. The standalone text demo does not perform speech recognition.
 
 ## 3. Start and check
 
@@ -59,7 +67,7 @@ The first build compiles llama.cpp. The local tool provider downloads the config
 
 Copy the [script_agent_bridge directory](../home-assistant/custom_components/script_agent_bridge) into `/config/custom_components/` on Home Assistant. Back up any existing copy before replacing it. Restart Home Assistant Core during a suitable maintenance window.
 
-Add **Script Agent audio bridge** from the integrations page. Enter the Docker host's private address and **10526**, or your chosen Wyoming port. Create a separate Assist pipeline and select the bridge conversation entity. For Italian speech through Hybrid, also select its STT entity and an Italian TTS voice. To start with English, use an English STT and TTS pair. Keep the same chat open for follow-up questions.
+Add **Script Agent audio bridge** from the integrations page. Enter the Docker host's private address and **10526**, or your chosen Wyoming port. Create a separate Assist pipeline and select the bridge conversation entity. For bilingual use, create two pipelines, one in English and one in Italian. Select the same bridge STT and conversation entities in both. Choose a matching Piper TTS voice for each. The pipeline language selects the recognizer. Automatic language detection is not required. Keep the same chat open for follow-up questions.
 
 The bridge carries the session ID and correlates audio with the transcript when both stages use it. Voice changes to aliases require an authenticated Home Assistant administrator and explicit confirmation. A satellite without that user context cannot grant itself access.
 
@@ -112,7 +120,7 @@ Keep using the recovery project name when starting or managing it. Choose unused
 | Startup waits for a model | Check disk space, the Hugging Face download and the container memory limit. |
 | Dashboard works but Assist cannot connect | Check the private bind address, bridge host, published port and firewall. |
 | A room shortcut asks for clarification | Check script fields, entity exposure, group membership and duplicate room aliases. |
-| Speech setup fails | Check both Wyoming endpoints, the Italian Piper voice and the saved primary STT provider. |
+| Speech setup fails | Check the Piper endpoint for each enabled language, the Wyoming recognizer and the saved primary STT provider. |
 | Secret file permission error | Run initialization and builds as the same user. Check the UID and GID in `cpu.env`. |
 
 For local diagnosis use `docker compose --env-file script-agent/cpu.env -f script-agent/compose.cpu.yaml logs --tail 60`. Redact private information before sharing logs.

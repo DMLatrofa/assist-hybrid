@@ -1,3 +1,4 @@
+# Modified for Assist Hybrid. Copyright 2026 Domenico Mattia Latrofa. Apache-2.0.
 # Build llama-cpp-python separately to avoid rebuilding.
 # We always compile from source to maximize optimizations.
 FROM debian:trixie-slim AS llama
