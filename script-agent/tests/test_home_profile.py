@@ -13,6 +13,7 @@ from hass_api import HomeAssistantInfo
 from models import State, Entity
 import home_profile as hp
 import home_web
+import data_backup
 import vosk_shadow
 
 
@@ -123,6 +124,33 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             hp.prepare(self.body, self.state.hass_info)
 
+    async def test_bilingual_draft(self):
+        for phrase, language, key in (
+            ("Set the office light to 20%", "en", "brightness_pct"),
+            ("Light office magenta at 20%", "en", "hs_color"),
+            ("Luce studio bianca", "it", "color_temp_kelvin"),
+            ("Metti lo studio a 22 gradi", "it", "temperature")
+        ):
+            plan = await self.agent.plan("draft", phrase, language)
+            self.assertEqual(plan.kind, "action", phrase)
+            self.assertIn(key, plan.preview[0]["data"])
+        self.call.assert_not_awaited()
+
+    async def test_one_missing_room(self):
+        self.assertEqual((await self.say("Spegni la luce")).kind, "clarify")
+        await self.say("Lo studio", session="other")
+        self.call.assert_not_awaited()
+        self.assertEqual((await self.say("Lo studio")).targets, ("light.desk",))
+        await self.say("Lo studio")
+        self.assertEqual(self.call.await_count, 1)
+        await self.say("Turn on the radiator", "en")
+        await self.say("The office", "en")
+        self.assertEqual(self.call.await_args.args, ("climate", "set_temperature"))
+        await self.say("Spegni la luce")
+        self.state.configuration_revision += 1
+        await self.say("Studio")
+        self.assertEqual(self.call.await_count, 2)
+
     async def test_config_changed_during_resolution(self):
         async def change():
             self.state.configuration_revision += 1
@@ -158,6 +186,20 @@ class ProfileWebTests(unittest.TestCase):
             self.assertEqual(client.post("/house/save", json=body).status_code, 409)
             self.assertEqual(hp.load(Path(work) / hp.FILE), state.home_profile)
             self.assertFalse((Path(work) / hp.FILE).stat().st_mode & 0o077)
+
+    def test_profile_backup(self):
+        state, _ = fixture()
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            data, restored = root / "data", root / "restored"
+            data.mkdir()
+            restored.mkdir()
+            hp.save(data / hp.FILE, state.home_profile)
+            (data / "admin-token").write_text("test-only")
+            data_backup.backup(data, root / "home.zip")
+            data_backup.restore(restored, root / "home.zip")
+            self.assertEqual(hp.load(restored / hp.FILE), state.home_profile)
+            self.assertFalse((restored / "admin-token").exists())
 
     def test_invalid_profiles(self):
         state, body = fixture()

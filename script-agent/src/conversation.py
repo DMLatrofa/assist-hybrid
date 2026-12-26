@@ -90,6 +90,7 @@ class Session:
     fallback_used: bool = False
     require_full_command: bool = False
     listing: Optional[inventory.Listing] = None
+    profile_prompt: Optional[tuple] = None
     temperature: Optional[TemperatureContext] = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     completed: OrderedDict = field(default_factory=OrderedDict)
@@ -1397,6 +1398,19 @@ class ConversationCoordinator:
         profile = self.state.home_profile
         if lang not in ("it", "en") or not profile["active"] or not self._current(snapshot):
             return Plan("error", "Configuration changed.", source="profile")
+        prompt = session.profile_prompt
+        if not dry_run:
+            session.profile_prompt = None
+        if not dry_run and prompt and prompt[0] == snapshot and prompt[1] == lang and self.store.clock() < prompt[2]:
+            # Only a complete, configured name can answer a missing-room question.
+            room = profile_commands.noun(profile_commands.clean(text))
+            if any(row["role"] == prompt[3] and room in row["names"] for row in profile["items"]):
+                text = prompt[4] + " " + room
+        missing = profile_commands.missing_room(text, lang)
+        if missing:
+            if not dry_run:
+                session.profile_prompt = (snapshot, lang, self.store.clock() + 60, *missing)
+            return Plan("clarify", "Which room?" if lang == "en" else "In quale stanza?", source="profile")
         extra = recognize_home_extra(text, lang)
         if extra and extra.kind in ("clock", "date", "date_time", "weekday"):
             return await self._home_extra(extra, snapshot, dry_run)
@@ -1459,6 +1473,7 @@ class ConversationCoordinator:
                 session.abandon_pending()
                 if (expected_action is not None or expected_revision is not None and expected_revision != snapshot[2]
                         or doubt or record and (record.vosk_conflict or record.vosk_text and text != record.vosk_text)):
+                    session.profile_prompt = None
                     return Plan("clarify", "Please repeat." if lang == "en" else "Puoi ripetere?",
                                 source="profile", issues=["profile-conflict"])
                 return await self._profile_turn(session, text, lang, snapshot, dry_run, flight, listing)

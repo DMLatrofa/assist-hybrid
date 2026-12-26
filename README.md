@@ -4,6 +4,14 @@
 
 A local-first conversation agent for Home Assistant. Try it in English or Italian with a simulated home before connecting your own devices. **English and Italian use the same local speech stack** with a shared Parakeet model, language-specific Vosk checks and Wyoming fallback.
 
+## Start with the dashboard
+
+On a Linux x86-64 Docker host, clone this repository and run `./hybrid setup`. Open the temporary link shown in the terminal. Configure Home Assistant, CPU limits, credentials and the speech stack in the browser. Run `./hybrid up`, then open [My home](http://127.0.0.1:15026/house) with your dashboard password. New wizard installations start with an empty selection. [Deployment instructions](docs/DEPLOYMENT.md) cover remote access, speech services and bridge installation.
+
+Choose devices already exposed to Assist, enter spoken aliases and try a command before saving. One room can have a main light, a radiator and sensors with the same name. The [home profile guide](docs/HOME.md) walks through a complete example. A script-only installation can keep its existing routing.
+
+**Prebuilt image** · [v1.0.0 with SHA-256 checksum](https://github.com/DMLatrofa/assist-hybrid/releases/tag/v1.0.0) · `ghcr.io/dmlatrofa/assist-hybrid:v1.0.0`. The installer can use the image directly for UID and GID 1000. Other accounts build a matching image from source for access to private files.
+
 ## Try it without Home Assistant
 
 On Linux x86-64 with Docker Compose v2 and Python 3, run these commands from the repository root. The first build compiles llama.cpp. The demo uses a simulated Home Assistant, a fixed clock and a stand-in model, with no model downloads or cloud credentials.
@@ -15,13 +23,15 @@ docker compose -f compose.demo.yaml up --build --wait
 docker compose -f compose.demo.yaml exec -T demo cat /data/admin-token | python3 smoke.py
 ```
 
+To use the prebuilt archive, download both assets from the release, run `sha256sum -c SHA256SUMS` and `docker load -i assist-hybrid-linux-amd64.tar.gz`. Export `SCRIPT_AGENT_CPU_IMAGE=ghcr.io/dmlatrofa/assist-hybrid:v1.0.0` and replace `--build` above with `--no-build`.
+
 Open [the demo](http://127.0.0.1:15006). Use any username and the password shown locally by `docker compose -f compose.demo.yaml exec -T demo cat /data/admin-token`. Choose **Test**, keep the language set to **en**, and try “What time is it?” or “Turn on the kitchen light”. The fixture clock reads 12:34. Try “Switch off the cooking area light” to check the second English alias on a fresh demo volume. The test only previews a command for a simulated bulb. The smoke test also checks Italian with language code `it`.
 
 Stop it with `docker compose -f compose.demo.yaml down`. Include `-v` only if you want to erase the demo volume.
 
 ## What runs where
 
-An ESPHome voice satellite or the Home Assistant Companion App sends a request to Assist. The optional bridge keeps track of the conversation and links each transcript to its audio. Assist Hybrid checks the requested action against the Home Assistant catalog and the fields on exposed scripts. Home Assistant runs the script and returns the result.
+An ESPHome voice satellite or the Home Assistant Companion App sends a request to Assist. The optional bridge keeps track of the conversation and links each transcript to its audio. The active home profile checks fresh Assist exposure and sends fixed service calls for matching devices or selected scripts. The separate script routing mode maps commands to configured Home Assistant scripts.
 
 | Feature | English | Italian |
 | --- | --- | --- |
@@ -29,12 +39,12 @@ An ESPHome voice satellite or the Home Assistant Companion App sends a request t
 | Room setup chat and named primary lights | Yes | Yes |
 | Speech input | Parakeet, Vosk US English, Wyoming | Parakeet, Vosk Italian, Wyoming |
 | Light and radiator status | Yes | Yes |
-| Short heating commands | Validated room scripts | Validated room scripts |
-| Heating, colors, compound commands and follow-up corrections | Model and script dependent | Dedicated rules for the reference setup |
+| Direct light and heating commands | My home | My home |
+| Brightness, named colors and compound actions | My home | My home |
 
 The dashboard and guides are in English. **Italian is also supported**, including native command vocabulary, clarifications and speech tests. Some specialist responses and the spoken alias test remain in Italian. English compound commands may still need clarification. Choose the correct language in each Assist pipeline.
 
-Try “Which lights are on?” or “Which radiators are on?” in a connected pipeline. These questions only read currently exposed devices. A light group counts once, and unavailable devices are reported separately. “Which radiators are heating?” distinguishes active heating from a thermostat waiting for the temperature to drop. The dashboard test previews these queries without reading your home.
+Try “Which lights are on?” or “Which radiators are on?” in a connected pipeline. In My home these questions read selected, exposed devices. A light group counts once. An unavailable target can prevent a complete answer. “Which radiators are heating?” distinguishes active heating from a thermostat waiting for the temperature to drop. Dashboard previews can read live state.
 
 ### Follow-ups and multi-room heating
 
@@ -50,7 +60,7 @@ When a status answer lists active devices, Assist can listen for one more turn. 
 | Turn on heating in the study, bedroom, living room and hallway | Accendi il riscaldamento in studio, camera, salone e corridoio |
 | Turn off everything | Spegni tutto |
 
-**These direct commands run immediately on a connected setup.** “Turn off everything” covers exposed, controllable lights and configured room heating controls. Unavailable lights are reported separately. “Turn off the heating” also applies to every configured room when spoken to a satellite. Heating commands preserve setpoints and use the room scripts. A successful readback confirms the controller state. Physical valves can take longer to react. Try the dashboard simulation first. Planning a whole-home lights command reads live exposure and status without sending commands.
+**These direct commands run immediately on a connected setup.** With My home active, “Turn off everything” covers selected lights and heating. The start temperature applies only when switching on a previously off thermostat. An explicit temperature takes priority. A successful response means Home Assistant accepted the calls. Physical valves can take longer to react. Preview the targets first.
 
 ### Reference installation
 
@@ -65,7 +75,7 @@ The everyday setup uses a Debian 13 VM on Proxmox with 6 x86-64 vCPUs and about 
 
 Follow the [deployment and recovery guide](docs/DEPLOYMENT.md) for a separate CPU installation, a first read-only check, the optional speech stack and settings backups. Start with a new Assist pipeline. Device IDs, scripts, aliases and credentials belong to your installation.
 
-The [Home Assistant bridge](home-assistant/custom_components/script_agent_bridge), [sample scripts](script-agent/blueprints) and [CPU Compose file](script-agent/compose.cpu.yaml) are included. Home Assistant, Whisper, Piper and the optional Alexa gateway run separately. No household audio, model weights or access tokens are distributed.
+The [Home Assistant bridge](home-assistant/custom_components/script_agent_bridge), [sample scripts](script-agent/blueprints) and [CPU Compose file](script-agent/compose.cpu.yaml) are included. Compose can start Whisper and Piper. Home Assistant and the optional Alexa gateway run separately. No household audio, model weights or access tokens are distributed.
 
 ## Checks
 

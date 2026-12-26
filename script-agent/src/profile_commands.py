@@ -32,7 +32,7 @@ def noun(value):
 
 def lighting(rows, value, verb):
     value = noun(re.sub(r"^(?:luce|lampada|light) ", "", value))
-    value = re.sub(r" light$", "", value)
+    value = re.sub(r" light(?=$| (?:to |at )?\d{1,3}\s*(?:%|percent)$)", "", value)
     choices = []
     for row in rows:
         if row["role"] != "lights":
@@ -63,6 +63,15 @@ def lighting(rows, value, verb):
     return choices[0]
 
 
+def missing_room(text, lang):
+    text = clean(text)
+    pattern = (r"(?:turn|switch) (?:on|off) (?:the )?(light|radiator)" if lang == "en" else
+               r"(?:accendi|spegni) (?:(?:la|il) )?(luce|termosifone)")
+    match = re.fullmatch(pattern, text)
+    if match:
+        return ("lights" if match[1] in ("light", "luce") else "heat"), text
+
+
 def clause(rows, text, lang):
     script = re.fullmatch(r"(?:run|start|avvia|esegui) (.+)", text)
     if script:
@@ -74,16 +83,28 @@ def clause(rows, text, lang):
     verb = ("on" if word in ("turn on", "switch on", "accendi", "attiva") else
             "off" if word in ("turn off", "switch off", "spegni", "disattiva") else "set")
     value = noun(value)
+    # A spoken alias may include a device noun. Refuse conflicting short and long forms.
+    literal = [row for row in rows if row["role"] == "lights" and value in row["names"]]
     heat = re.fullmatch(r"(?:riscaldamento|termosifon[ei]|radiator[ei]?|radiators|heating|temperatura|temperature) (.+)", value)
     setting = re.fullmatch(r"(.+?) (?:a|to|at) (\d{1,2}(?:[.,]\d)?)\s*(?:gradi|°c?|degrees)?", value)
-    if setting and word and verb != "off":
+    if setting and verb != "off" and (heat or re.search(r"(?:gradi|°c?|degrees)$", value)):
+        if literal:
+            raise Unclear
         dest = re.sub(r"^(?:riscaldamento|termosifone|radiator|heating|temperatura|temperature) ", "", setting[1])
         return Action(one(rows, "heat", noun(dest)), "on", {"temperature": float(setting[2].replace(",", "."))})
-    if heat and verb != "set":
+    if heat and not literal and verb != "set":
         return Action(one(rows, "heat", noun(heat[1])), verb, {})
     if heat or not word and not value.startswith(("luce ", "light ", "lampada ")):
         raise Unclear
-    return lighting(rows, value, verb)
+    try:
+        parsed = lighting(rows, value, verb)
+    except Unclear:
+        if len(literal) != 1 or verb == "set":
+            raise
+        return Action(literal[0], verb, {})
+    if literal and parsed.row != literal[0]:
+        raise Unclear
+    return parsed
 
 
 def resolve(rows, text, lang, listed=None):
@@ -157,7 +178,8 @@ def service(action, state, default):
         temp = row["degrees"] if row["degrees"] is not None else default
     if temp is None:
         return "climate", "set_hvac_mode", {"hvac_mode": "heat"}
-    if (not 5 <= temp <= 35 or not attrs.get("min_temp", 5) <= temp <= attrs.get("max_temp", 35)
+    if (attrs.get("temperature_unit", "°C") != "°C" or not 5 <= temp <= 35
+            or not attrs.get("min_temp", 5) <= temp <= attrs.get("max_temp", 35)
             or not attrs.get("supported_features", 0) & 1):
         raise Unclear
     return "climate", "set_temperature", {"temperature": temp, "hvac_mode": "heat"}
@@ -176,11 +198,21 @@ def sensor(rows, text):
 def label(action, params, en):
     verb = action.verb if en else {"on": "accendi", "off": "spegni", "run": "avvia",
                                    "add": "aggiungi", "complete": "completa"}[action.verb]
+    if en and verb in ("on", "off"):
+        verb = "turn " + verb
     role = action.row["role"]
     prefix = {"heat": "heating" if en else "riscaldamento", "lights": "light" if en else "luce"}.get(role, "")
     details = (f" {params['temperature']:g} °C" if "temperature" in params else "")
     if "brightness_pct" in params:
         details += f" {params['brightness_pct']}%"
+    if "hs_color" in params:
+        tone = next((name for name, hs in PALETTE.items() if hs == params["hs_color"]), "")
+        if en:
+            tone = dict(zip(PALETTE, ("red", "orange", "yellow", "lime", "green", "turquoise",
+                                     "cyan", "sky blue", "blue", "indigo", "purple", "lilac", "magenta", "pink")))[tone]
+        details += " " + tone
+    if "color_temp_kelvin" in params:
+        details += f" {params['color_temp_kelvin']} K"
     return " ".join(filter(None, (verb, prefix, action.row["names"][0]))) + details
 
 

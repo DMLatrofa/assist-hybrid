@@ -66,7 +66,7 @@ def validate(data):
                 or not all(row[k] is None or isinstance(row[k], str)
                            for k in ("area", "platform", "device", "room", "label"))):
             raise ValueError("Invalid entity type or group.")
-        if ids.intersection([key, *row["members"]]):
+        if ids.intersection([key, *row["members"]]) or key in row["members"]:
             raise ValueError("Select each device only once, including group members.")
         ids.update([key, *row["members"]])
         if degrees(row["degrees"]) is not None and domain != "climate":

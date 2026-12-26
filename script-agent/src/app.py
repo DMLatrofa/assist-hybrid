@@ -30,6 +30,7 @@ from stt import SttRuntime
 from italian_stt import load_italian_stt, model_dir
 from instructions import Instructions
 from alias_admin import read_chat_scope
+import home_profile
 from hass_api import HomeAssistant
 from intent_server import ScriptAgentEventHandler
 from web_security import admin_token_for, read_secret
@@ -297,7 +298,6 @@ async def main() -> None:
                     state.stt_runtime.active_languages.add(lang)
     state.provider_config = provider_config
     state.provider_path = provider_path
-    import home_profile
     profile_path = provider_path.with_name(home_profile.FILE)
     state.home_profile = home_profile.load(profile_path)
     if os.environ.get("HYBRID_START_RESTRICTED") == "true" and not profile_path.exists():

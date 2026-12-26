@@ -13,6 +13,10 @@ def install(app, state):
     def version():
         return f"{epoch}-{state.configuration_revision}"
 
+    @app.context_processor
+    def profile_mode():
+        return {"profile_active": getattr(state, "home_profile", {}).get("active", False)}
+
     @app.get("/house")
     def house():
         return render_template("house.html")
@@ -46,6 +50,8 @@ def install(app, state):
                     raise ValueError("Choose a language and enter a short command.")
                 coord = ConversationCoordinator(state)
                 plan = asyncio.run(profile_commands.run(coord, draft, text, lang, coord._snapshot(), True))
+                if body.get("revision") != version():
+                    return jsonify(error="Configuration changed. Reload the page."), 409
                 return jsonify(message=plan.text, kind=plan.kind, preview=getattr(plan, "preview", []))
             if body.get("confirm") is not True:
                 raise ValueError("Review and confirm the selection.")

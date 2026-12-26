@@ -92,7 +92,7 @@ function row(item,saved,index) {
   const panel=make("div",el); panel.className="settings";
   const names=make("input",panel); names.placeholder="Spoken names";
   names.setAttribute("aria-label",item.label+" spoken names");
-  names.value=saved?saved.names.join(", "):(item.room||item.label).toLowerCase();
+  names.value=saved?saved.names.join(", "):((item.role==="script" ? item.label : item.room)||item.label).toLowerCase();
   let degrees;
   if(item.role==="heat") {
     degrees=make("input",panel);

@@ -213,6 +213,9 @@
 </nav>
 <main id="main-content" tabindex="-1">
 <h1>{% block heading %}{% endblock %}</h1>
+{% if profile_active and request.endpoint in ('index', 'names_page', 'names_field_page', 'alias_page') %}
+<div class="warn" role="status">My home is active. Edit direct controls and spoken names in <a href="{{ url_for('house') }}">My home</a>. Changes here apply to script routing.</div>
+{% endif %}
 <div id="loading" class="warn" role="status" aria-live="polite">Model is still loading. On the first boot this
 includes downloading the model (about 4GB) and building the cached state, which
 can take several minutes. Voice commands are not handled until it is ready.</div>

@@ -55,7 +55,7 @@ jobs:
     needs: verify
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.0')
     permissions:
-      contents: read
+      contents: write
       packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -96,3 +96,17 @@ jobs:
           docker push "$image:$GITHUB_REF_NAME"
           docker push "$image:latest"
           docker logout ghcr.io
+      - name: Attach the same CPU image to a draft release
+        if: github.ref == 'refs/tags/v1.0.0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          archive="assist-hybrid-linux-amd64.tar.gz"
+          docker save "ghcr.io/dmlatrofa/assist-hybrid:$GITHUB_REF_NAME" | gzip -1 > "$archive"
+          sha256sum "$archive" > SHA256SUMS
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Assist Hybrid $GITHUB_REF_NAME" --notes-file docs/RELEASE.md
+          fi
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          gh release upload "$GITHUB_REF_NAME" "$archive" SHA256SUMS --clobber

@@ -12,6 +12,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 from zlib import error as ZlibError
 
+import home_profile
 from alias_admin import KINDS
 from instructions import LIMIT, MAX_SKILLS, NAME
 from providers import ProviderConfig
@@ -19,7 +20,6 @@ from providers import ProviderConfig
 
 FORMAT = b"script-agent-settings-v1"
 MAX_ARCHIVE = 8 * 1024 * 1024
-import home_profile
 TOP_LEVEL = {home_profile.FILE: home_profile.LIMIT, "providers.json": 65536, "alias-chat.json": 65536, "overrides.yaml": 4194304}
 POLICY = "alias-chat.json"
 

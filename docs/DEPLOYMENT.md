@@ -2,7 +2,25 @@
 
 Start with the [simulated home](../README.md#try-it-without-home-assistant). The following steps create a separate deployment that can control actual devices. Keep your existing assistant as the default until you have checked the new pipeline.
 
-## 1. Prepare the host
+## Browser setup
+
+Use Linux x86-64, Python 3.11 or newer, Bash, Docker Compose v2 with `--wait`, curl and sha256sum. Use a regular user with access to Docker. Start from the checkout root.
+
+```sh
+./hybrid setup
+```
+
+Open the single-use address printed on the terminal. It listens only on 127.0.0.1 for up to 15 minutes. On a remote host, first forward both local ports with `ssh -L 15025:127.0.0.1:15025 -L 15026:127.0.0.1:15026 user@docker-host`. Keep that connection open while configuring. Treat the temporary link as a password.
+
+1. Enter a reachable Home Assistant URL and access token. Prefer HTTPS. Choose a dashboard password. If HA runs elsewhere, set the bridge bind address to the **Docker host's** private IP. Restrict its ports to the Home Assistant host.
+2. Select managed services, existing Wyoming servers or skip speech installation. Managed mode starts [multilingual Whisper](https://github.com/OHF-Voice/wyoming-faster-whisper) on the internal network and [Piper](https://github.com/OHF-Voice/wyoming-piper) for the selected languages. The default published Piper ports are 10226 for Italian and 10227 for English. These are unauthenticated Wyoming ports. Use a trusted network and never forward them on a router.
+3. Review the CPU and memory limits. The published image uses UID and GID 1000. Other users get a local build. The optional key fields save credentials only. Configure the matching provider endpoints and models under **Settings**.
+4. Save, then run `./hybrid up`. This downloads the requested images and models. The launcher can load the release archive after checking SHA-256 if the registry is unavailable. The dashboard never has Docker socket access.
+5. Sign into [My home](http://127.0.0.1:15026/house) with any username and your dashboard password. Follow the [profile guide](HOME.md). Then proceed to section 4 to connect Assist. Installing the bridge and exposing devices remain Home Assistant administration steps.
+
+Rerun the installer to edit the standard deployment. It replaces the generated environment file. Do not mix it with a custom secrets directory or hand-maintained environment file. Use `./hybrid stop` before switching voice services so previous containers stop. Running `./hybrid up` recreates the containers and clears in-memory conversations and debug audio. Managed and external setup update the saved local Wyoming endpoint at startup. Skipping provisioning keeps installed models and existing provider choices. Select a different STT entity in HA to bypass the speech pipeline.
+
+## 1. Prepare the host manually
 
 Use a Linux x86-64 host with Docker Engine, Compose v2 with `--wait` support, Bash and OpenSSL. Run as a regular user with access to Docker. The default container limits are four CPUs and 8 GB of memory. Allow additional memory during compilation and several gigabytes of free disk for images and model caches. These settings are a starting point for the reference system.
 
@@ -69,7 +87,7 @@ Copy the [script_agent_bridge directory](../home-assistant/custom_components/scr
 
 Add **Script Agent audio bridge** from the integrations page. Enter the Docker host's private address and **10526**, or your chosen Wyoming port. Create a separate Assist pipeline and select the bridge conversation entity. For bilingual use, create two pipelines, one in English and one in Italian. Select the same bridge STT and conversation entities in both. Choose a matching Piper TTS voice for each. The pipeline language selects the recognizer. Automatic language detection is not required. Keep the same chat open for follow-up questions.
 
-The bridge carries the session ID and correlates audio with the transcript when both stages use it. Voice changes to aliases require an authenticated Home Assistant administrator and explicit confirmation. A satellite without that user context cannot grant itself access.
+The bridge carries the session ID and correlates audio with the transcript when both stages use it. In script routing mode, voice changes to aliases require an authenticated Home Assistant administrator and explicit confirmation. A satellite without that user context cannot grant itself access.
 
 ## 5. Adapt the controls
 
@@ -94,15 +112,15 @@ Start in local mode. Hybrid mode can use a separate API for general questions. A
 
 Other supported roles are `tools`, `chat_fallback`, `stt_primary` and `stt_fallback`. Review the data each provider receives. Cloud transcription can send speech outside the home. An audio fallback may send both turns after an unsuccessful clarification. The optional DeepSeek home context setting can share spoken names and outcomes. Leave external profiles disabled for local-only processing.
 
-To apply provider changes, recreate just this service. This clears active conversations and in-memory recordings.
+To apply provider changes, recreate the service. This clears active conversations and in-memory recordings.
 
 ```sh
-docker compose --env-file script-agent/cpu.env -f script-agent/compose.cpu.yaml up -d --force-recreate --wait
+docker compose --env-file script-agent/cpu.env -f script-agent/compose.cpu.yaml up -d --force-recreate --wait script-agent
 ```
 
 ## Backup and recovery
 
-Run `./hybrid backup` to briefly stop this service, create a private settings archive in `script-agent/backups/` and start it again if it was running. Use a maintenance window. Archives include saved provider settings, overrides, the alias chat policy and supported instruction files. Protect archives because these files can describe your home. Store credentials, environment files and Home Assistant backups separately. Models, runtime sessions and recordings are excluded.
+Run `./hybrid backup` to briefly stop this service, create a private settings archive in `script-agent/backups/` and start it again if it was running. Use a maintenance window. Archives include the home profile, saved provider settings, overrides, the alias chat policy and supported instruction files. Protect archives because these files can describe your home. Store credentials, environment files and Home Assistant backups separately. Models, runtime sessions and recordings are excluded.
 
 Restore to an **empty** volume. On another host initialize the checkout first, set the deployment values, copy the archive into `script-agent/backups/` and build the image. Use the actual archive basename below.
 
