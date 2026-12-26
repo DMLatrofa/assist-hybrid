@@ -19,7 +19,7 @@ VERIFIED = "Verificato"
 FIX = "Da correggere"
 
 
-def apply_candidate(state, hass_info, all_tools, candidate_overrides, *, prune=True):
+def apply_candidate(state, hass_info, all_tools, candidate_overrides, *, prune=True, persist=True):
     """Reload and publish one snapshot. Caller holds reload_lock off the event loop."""
     if prune:
         overrides.prune_all(candidate_overrides, all_tools, hass_info)
@@ -34,7 +34,7 @@ def apply_candidate(state, hass_info, all_tools, candidate_overrides, *, prune=T
         old_tools = [tool.tool for tool in state.tools.values()]
         state.recognizer.reload([tool.tool for tool in targeted])
         try:
-            if state.overrides_path is not None:
+            if persist and state.overrides_path is not None:
                 overrides.save(state.overrides_path, candidate_overrides)
         except Exception:
             state.recognizer.reload(old_tools)

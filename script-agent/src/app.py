@@ -30,7 +30,6 @@ from stt import SttRuntime
 from italian_stt import load_italian_stt, model_dir
 from instructions import Instructions
 from alias_admin import read_chat_scope
-import home_profile
 from hass_api import HomeAssistant
 from intent_server import ScriptAgentEventHandler
 from web_security import admin_token_for, read_secret
@@ -228,7 +227,8 @@ async def main() -> None:
         # something is wrong with Home Assistant, not that everything is gone.
         from alias_admin import invalidate_verifications
         invalidated = invalidate_verifications(all_overrides, hass_info)
-        if overrides.prune_all(all_overrides, all_tools, hass_info) or invalidated:
+        if ((os.getenv("HYBRID_DISCOVERY") != "true" and
+             overrides.prune_all(all_overrides, all_tools, hass_info)) or invalidated):
             if overrides_path is not None:
                 overrides.save(overrides_path, all_overrides)
 
@@ -298,16 +298,15 @@ async def main() -> None:
                     state.stt_runtime.active_languages.add(lang)
     state.provider_config = provider_config
     state.provider_path = provider_path
-    profile_path = provider_path.with_name(home_profile.FILE)
-    state.home_profile = home_profile.load(profile_path)
-    if os.environ.get("HYBRID_START_RESTRICTED") == "true" and not profile_path.exists():
-        state.home_profile = dict(home_profile.EMPTY, active=True)
-        home_profile.save(profile_path, state.home_profile)
     state.provider_credentials = provider_credentials
     state.instructions = instructions
     state.chat_router = chat_router
     state.alias_chat_scope = read_chat_scope(provider_path.with_name("alias-chat.json"))
     state.set_home_info(hass_info)
+    import automatic_home
+    from action_validation import index_assist
+    automatic_home.configure(state, provider_path)
+    index_assist(state)
 
     # The web thread schedules Home Assistant reads on this loop.
     loop = asyncio.get_running_loop()
@@ -350,6 +349,7 @@ async def main() -> None:
         server.run(partial(ScriptAgentEventHandler, state))
     )
     stop_task = asyncio.create_task(stop_event.wait())
+    catalog_task = asyncio.create_task(automatic_home.watch(state))
 
     try:
         done, _ = await asyncio.wait(
@@ -363,6 +363,9 @@ async def main() -> None:
 
         stop_task.cancel()
         server_task.cancel()
+        catalog_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await catalog_task
         with contextlib.suppress(asyncio.CancelledError):
             await stop_task
         with contextlib.suppress(asyncio.CancelledError):

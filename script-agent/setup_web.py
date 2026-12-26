@@ -104,7 +104,8 @@ def save(root, form):
     uid, gid = os.getuid(), os.getgid()
     if not uid or not gid:
         raise ValueError("Use a regular user with Docker access.")
-    prebuilt = form.get("image") == "prebuilt"
+    discovery = form.get("discovery") == "on"
+    prebuilt = form.get("image") == "prebuilt" and not discovery
     if prebuilt and (uid, gid) != (1000, 1000):
         raise ValueError("Build locally to match the owner of the secret files.")
     cfg.update(SCRIPT_AGENT_HASS_API=ha, SCRIPT_AGENT_UID=str(uid), SCRIPT_AGENT_GID=str(gid),
@@ -113,7 +114,7 @@ def save(root, form):
                SCRIPT_AGENT_WYOMING_PORT=number("bridge", 1024), SCRIPT_AGENT_CPUS=number("cpus", 1, 128),
                SCRIPT_AGENT_N_THREADS=number("threads", 1, 128), SCRIPT_AGENT_MEMORY=number("memory", 2, 256)+"g",
                SCRIPT_AGENT_ALLOW_MODEL_DOWNLOAD="true", SCRIPT_AGENT_WITH_PARAKEET="true",
-               HYBRID_START_RESTRICTED="true")
+               HYBRID_START_RESTRICTED=str(not discovery).lower(), HYBRID_DISCOVERY=str(discovery).lower())
     mode = form.get("speech")
     if mode not in ("managed", "external", "text"):
         raise ValueError("Select a speech mode.")
@@ -160,6 +161,7 @@ def page(root):
     def get(key, fallback=""):
         return cfg.get("SCRIPT_AGENT_"+key, fallback)
     prebuilt = (os.getuid(), os.getgid()) == (1000, 1000)
+    discover = cfg.get("HYBRID_DISCOVERY") == "true" or not (root/"cpu.env").exists()
     mode = cfg.get("HYBRID_SPEECH_MODE", "external" if cfg.get("WYOMING_STT") else "managed")
     speech = urlsplit(cfg.get("WYOMING_STT", ""))
     body = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -177,6 +179,8 @@ form:not(:has(option[value=managed]:checked)) .managed,form:not(:has(option[valu
     body += password("token","Long-lived access token") + password("admin","Dashboard password · 16+ characters")
     body += '<div class="pair">'+field("bind","Docker host private IP",get("WYOMING_BIND"))+field("bridge","Wyoming bridge port",get("WYOMING_PORT"))+'</div>'
     body += '<p>127.0.0.1 only accepts local connections. On a separate host use its trusted LAN address. Keep unauthenticated Wyoming ports private.</p></section>'
+    body += '<section><h2>Assist discovery</h2>'+check("discovery","Use exposed Home Assistant devices and aliases",discover)
+    body += "<p>Exposed lights, climate controls, supported sensors, lists and named scripts become available without individual selection. Existing manual profiles keep their limits. Discovery builds the current checkout locally.</p></section>"
     body += '<section><h2>2 &nbsp; Voice services</h2><select aria-label="Speech mode" name="speech">'
     body += "".join(option(k, v, k == mode) for k,v in (("managed","Start Whisper and Piper with Docker"),
                      ("external","Use existing Wyoming servers"),("text","Skip speech installation")))
@@ -189,8 +193,8 @@ form:not(:has(option[value=managed]:checked)) .managed,form:not(:has(option[valu
     body += '<p>Speech setup downloads Parakeet and Vosk. The managed option downloads additional voices and a multilingual Whisper model. Skipping provisioning keeps installed models.</p></section>'
     body += '<section><h2>3 &nbsp; Container</h2><select name="image" aria-label="Docker image">'
     if prebuilt:
-        body += option("prebuilt","Use the published CPU image","ghcr.io" in get("CPU_IMAGE") or not (root/"cpu.env").exists())
-    body += option("build","Build from this checkout",False)+'</select><div class="pair">'
+        body += option("prebuilt","Use the published CPU image",not discover and "ghcr.io" in get("CPU_IMAGE"))
+    body += option("build","Build from this checkout",discover)+'</select><div class="pair">'
     body += field("dashboard","Local dashboard port",get("WEB_PORT"))+field("cpus","CPU limit",get("CPUS"))
     body += field("threads","Model threads",get("N_THREADS"))+field("memory","Memory limit (GiB)",get("MEMORY").rstrip("g"))+'</div></section>'
     body += '<details><summary>Optional provider keys</summary><p>Leave both fields empty to keep a key. Match each URL to the provider in Settings. Keys are never returned by this page.</p>'

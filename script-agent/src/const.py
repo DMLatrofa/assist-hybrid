@@ -56,6 +56,12 @@ class AppState:
     def end_model_change(self) -> None:
         with self.configuration_lock:
             self.model_rebuilding.clear()
+            if getattr(self, "home_profile", {}).get("automatic"):
+                import automatic_home
+                self.home_profile = automatic_home.build(self.hass_info, self.auto_exceptions, self.overrides)
+            if getattr(self, "auto_scripts", False):
+                from action_validation import index_assist
+                index_assist(self)
 
     # The app's event loop, so the web thread can re-read Home Assistant.
     loop: Optional[asyncio.AbstractEventLoop] = None

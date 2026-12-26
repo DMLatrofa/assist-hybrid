@@ -480,6 +480,7 @@ class ConversationCoordinator:
         return SimpleNamespace(tools=self.state.tools, geometry=self.state.geometry,
                                hass_info=getattr(self.state, "hass_info", None),
                                overrides=getattr(self.state, "overrides", None),
+                               assist_index=getattr(self.state, "assist_index", None),
                                configuration_revision=self.state.configuration_revision)
 
     def _session(self, conversation_id, origin=(), satellite=None):

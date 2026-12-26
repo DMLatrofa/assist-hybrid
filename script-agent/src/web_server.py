@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
-from flask import Flask, Response, jsonify, render_template, request, url_for
+from flask import Flask, Response, jsonify, redirect, render_template, request, url_for
 from flask.typing import ResponseReturnValue
 
 import benchmark
@@ -264,6 +264,8 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
     @flask_app.route("/", methods=["GET"])
     def index() -> ResponseReturnValue:
         """Show every script, split by whether the model can call it."""
+        if getattr(state, "home_profile", {}).get("automatic"):
+            return redirect(url_for("house"))
         scripts = [
             _describe_script(
                 tool, state.overrides.scripts.targets(tool), state.overrides.names

@@ -36,6 +36,13 @@ class SetupTests(unittest.TestCase):
             setup_web.save(self.root, dict(self.form, ha="https://another.example", token=""))
         self.assertEqual(settings, setup_web.settings(self.root))
 
+    def test_discovery_uses_current_source_and_is_not_restricted(self):
+        setup_web.save(self.root, dict(self.form, discovery="on"))
+        cfg = setup_web.settings(self.root)
+        self.assertEqual(cfg["HYBRID_DISCOVERY"], "true")
+        self.assertEqual(cfg["HYBRID_START_RESTRICTED"], "false")
+        self.assertEqual(cfg["SCRIPT_AGENT_CPU_IMAGE"], "assist-hybrid:live-cpu")
+
     def test_external_and_text(self):
         form = dict(self.form, speech="external", stt="10.0.0.4", stt_port="10300",
                     piper_en="10.0.0.5", port_en="10200", it="")

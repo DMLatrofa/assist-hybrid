@@ -116,6 +116,9 @@ def install(app, state, body, run, fetch):
                 overrides.save(state.overrides_path, candidate)
                 state.overrides = candidate
                 state.configuration_revision += 1
+                if getattr(state, "auto_scripts", False):
+                    from action_validation import index_assist
+                    index_assist(state)
             return jsonify(message="Preferences saved. Your commands are ready.",
                            room_lights=room_lights.view(state))
         except ValueError:

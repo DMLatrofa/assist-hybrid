@@ -1,8 +1,36 @@
-# Set up a home in the dashboard
+# Discover a home from Home Assistant
+
+## Automatic setup
+
+1. Review **Assist exposure** in Home Assistant, including the actions of any exposed scripts. Give each device a clear name and assign rooms there. A newly exposed supported entity can become controllable on the next sync. Scripts can affect other devices. Expose only scripts that are safe to run by name without arguments.
+2. Enable **Assist discovery** during setup and build from this checkout. For a manually maintained CPU deployment use `HYBRID_DISCOVERY=true` with `HYBRID_START_RESTRICTED=false`. The published v1.0.0 image predates discovery.
+3. Open **My home**. Names, room shortcuts, groups and supported device types are derived from Home Assistant. Try “Turn off the office light” or “Spegni studio” in **Preview**. Preview reads the live catalog and can read state. It never sends a device action.
+4. Save an exception only when needed. Add a nickname, pick a main light for a room, or exclude a device from direct commands. **Use Home Assistant defaults** removes that exception. A custom name never grants exposure. Use **Exceptions only** to review saved changes.
+
+The background check runs every 90 seconds. Direct commands check the live Assist catalog again before dispatch. During a change, wait for the next sync and refresh the page. A changed device, area or group can invalidate an exception. Review it before resetting. If multiple lamps match, use a unique name or select the main lamp. An exposed group takes precedence over its members. Overlapping groups can block a bulk command. Keep relays and individual group members out of Assist when they should never be addressed separately.
+
+Automatic direct controls cover lights, heating, temperature and humidity sensors, one shopping list and named scripts. A plain temperature adjustment omits the heating mode. Device behavior depends on its integration. For timed actions, schedules or special startup temperatures, keep those rules in Home Assistant. Hybrid does not infer automation semantics from an entity name.
+
+### Existing installations
+
+A saved `home-profile.json` keeps its previous selection and mode. An existing installation with script routing overrides keeps the script planner, parameter checks and conversational aliases. Its **My home** link opens the exceptions in **Aliases and verification**. Newly discovered names can reuse only supported script targets. Existing scripts keep their configured permissions, including explicit local grants. Removing an exposed device is separate from changing what a script does internally. Review script permissions and parameters in Home Assistant.
+
+A direct installation persists only local exceptions in `assist-exceptions.json`. A script installation uses the existing overrides and a small `assist-script-routing.json` marker so a temporary loss of scripts cannot silently enable direct control. Back up these files before changing mode. Try a new mode on a separate volume. Compare targets, parameters, denials, follow-ups and voice latency before moving a live installation.
+
+To try discovery without a real home, start a separate local demo with a fresh volume and unused ports.
+
+```sh
+HYBRID_DISCOVERY=true DEMO_WEB_PORT=15016 DEMO_VOICE_PORT=10516 docker compose -p hybrid-discovery -f compose.demo.yaml up -d --build --wait
+docker compose -p hybrid-discovery -f compose.demo.yaml exec -T demo cat /data/admin-token
+```
+
+Open [the discovery demo](http://127.0.0.1:15016/house) with any username and the printed local password. Try “Accendi cucina” and add “kitchen” as an exception. Stop it with `docker compose -p hybrid-discovery -f compose.demo.yaml down`. The standard demo and smoke test use the original script fixture.
+
+## Manual selection
 
 Open **My home**. Home Assistant controls what is exposed to Assist. This page limits the assistant to a smaller selection. The dashboard reads current exposure again when you preview, save or issue a command. An exposed device remains outside this profile until you select and save it.
 
-## First five minutes
+### First five minutes
 
 1. In Home Assistant expose the entities you intend to use to Assist. Open **My home** or reload it after changing exposure. Use the room search or type filter.
 2. Select a light. Enter the names **office, studio**. Select a second light only if you want to control it separately, using a distinct name such as **desk lamp, scrivania**.

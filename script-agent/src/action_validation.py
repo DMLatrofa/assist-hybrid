@@ -198,6 +198,10 @@ def clarification_base(text):
 
 def catalog_aliases(state):
     """Names and all possible IDs, including catalog entries with no execution permission."""
+    cached = getattr(state, "assist_index", None)
+    if (cached and cached[0] is state.tools and cached[1] is state.hass_info
+            and cached[2] is state.overrides and cached[3] == state.configuration_revision):
+        return cached[4]
     aliases = defaultdict(set)
     for tool in state.tools.values():
         for mapping in tool.name_map.values():
@@ -226,6 +230,18 @@ def catalog_aliases(state):
                              if configured_names else obj.names):
                     aliases[tuple(words(name))].add(target)
     return {name: ids for name, ids in aliases.items() if name}
+
+
+def index_assist(state):
+    """Build only on a published snapshot. No live state or action approvals are cached."""
+    state.assist_index = None
+    if not getattr(state, "auto_scripts", False):
+        return
+    from room_lights import infer_shortcuts
+    aliases = catalog_aliases(state)
+    state.assist_index = (state.tools, state.hass_info, state.overrides,
+                          state.configuration_revision, aliases, infer_shortcuts(state))
+
 
 
 def uses_individual_light_routes(state):

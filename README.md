@@ -6,11 +6,11 @@ A local-first conversation agent for Home Assistant. Try it in English or Italia
 
 ## Start with the dashboard
 
-On a Linux x86-64 Docker host, clone this repository and run `./hybrid setup`. Open the temporary link shown in the terminal. Configure Home Assistant, CPU limits, credentials and the speech stack in the browser. Run `./hybrid up`, then open [My home](http://127.0.0.1:15026/house) with your dashboard password. New wizard installations start with an empty selection. [Deployment instructions](docs/DEPLOYMENT.md) cover remote access, speech services and bridge installation.
+On a Linux x86-64 Docker host, clone this repository and run `./hybrid setup`. Open the temporary link shown in the terminal. Configure Home Assistant, CPU limits, credentials and the speech stack in the browser. Run `./hybrid up`, then open [My home](http://127.0.0.1:15026/house) with your dashboard password. The source build offers automatic discovery on new installations. Review your Assist exposure in Home Assistant before connecting a microphone. Existing manual profiles retain their selection. [Deployment instructions](docs/DEPLOYMENT.md) cover remote access, speech services and bridge installation.
 
-Choose devices already exposed to Assist, enter spoken aliases and try a command before saving. One room can have a main light, a radiator and sensors with the same name. The [home profile guide](docs/HOME.md) walks through a complete example. A script-only installation can keep its existing routing.
+Hybrid reads supported devices, areas and aliases exposed to Assist. Use **My home** for exceptions such as extra names, exclusions and a preferred light in an ambiguous room. Preview the result without operating devices. One room can have a main light, a radiator and sensors with the same name. The [home profile guide](docs/HOME.md) walks through a complete example. A script-only installation can keep its existing routing.
 
-**Prebuilt image** · [v1.0.0 with SHA-256 checksum](https://github.com/DMLatrofa/assist-hybrid/releases/tag/v1.0.0) · `ghcr.io/dmlatrofa/assist-hybrid:v1.0.0`. The installer can use the image directly for UID and GID 1000. Other accounts build a matching image from source for access to private files.
+**Prebuilt image** · [v1.0.0 with SHA-256 checksum](https://github.com/DMLatrofa/assist-hybrid/releases/tag/v1.0.0) · `ghcr.io/dmlatrofa/assist-hybrid:v1.0.0`. The v1.0.0 image uses the manual profile. Discovery requires building this checkout. For manual mode the installer can use the image directly for UID and GID 1000. Other accounts build a matching image from source for access to private files.
 
 ## Try it without Home Assistant
 

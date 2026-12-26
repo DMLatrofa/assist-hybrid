@@ -71,7 +71,7 @@ def seed(data, host):
         providers.write_text(json.dumps({"mode": "local", "tools": {
             "kind": "local", "model": "demo", "endpoint": f"http://{host}:18123/v1"}}))
     overrides = data / "overrides.yaml"
-    if not overrides.exists():
+    if not overrides.exists() and os.getenv("HYBRID_DISCOVERY") != "true":
         name = SCRIPT.split(".")[1]
         overrides.write_text(json.dumps({"room_lights": {
             "cucina": {"target": LIGHT, "aliases": ["cucina", "kitchen", "cooking area"]}}, "scripts": {

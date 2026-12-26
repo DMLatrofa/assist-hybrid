@@ -2,7 +2,8 @@
 import asyncio
 import secrets
 
-from flask import jsonify, render_template, request
+import automatic_home as auto
+from flask import redirect, url_for, jsonify, render_template, request
 import home_profile as profile
 import profile_commands
 
@@ -15,10 +16,15 @@ def install(app, state):
 
     @app.context_processor
     def profile_mode():
-        return {"profile_active": getattr(state, "home_profile", {}).get("active", False)}
+        active = getattr(state, "home_profile", {})
+        return {"profile_active": active.get("active", False), "discovered": active.get("automatic", False)}
 
     @app.get("/house")
     def house():
+        if getattr(state, "auto_scripts", False):
+            return redirect(url_for("alias_page") + "#rooms-settings")
+        if state.home_profile.get("automatic"):
+            return render_template("discovery.html")
         return render_template("house.html")
 
     @app.get("/house/config")
@@ -26,6 +32,13 @@ def install(app, state):
         try:
             revision = version()
             info = asyncio.run(state.hass.get_home_info())
+            if getattr(state, "auto_scripts", False):
+                return jsonify(error="Use the script exceptions page."), 409
+            if state.home_profile.get("automatic"):
+                if revision != version() or auto.fingerprint(info) != auto.fingerprint(state.hass_info):
+                    return jsonify(error="Assist changed. Wait for synchronization and refresh."), 409
+                rows = [dict(r, pin=auto.pin(r)) for r in profile.catalog(info).values()]
+                return jsonify(revision=revision, catalog=rows, profile=state.home_profile, rules=state.auto_exceptions)
             rows = [dict(r, identity=profile.identity(r)) for r in profile.catalog(info).values()]
             if revision != version():
                 return jsonify(error="Reload the catalog."), 409
@@ -39,11 +52,21 @@ def install(app, state):
         if operation not in ("save", "preview"):
             return jsonify(error="Unknown operation."), 404
         body = request.get_json()
+        if getattr(state, "auto_scripts", False) or not isinstance(body, dict):
+            return jsonify(error="Use the current configuration page."), 409
         if body.get("revision") != version():
             return jsonify(error="Configuration changed. Reload the page."), 409
         try:
             info = asyncio.run(state.hass.get_home_info())
-            draft = profile.prepare(body, info)
+            if state.home_profile.get("automatic"):
+                if auto.fingerprint(info) != auto.fingerprint(state.hass_info):
+                    return jsonify(error="Assist changed. Wait for synchronization and refresh."), 409
+                if operation == "preview" and "id" not in body:
+                    draft = state.home_profile
+                else:
+                    rules, draft = auto.exception(state, info, body)
+            else:
+                draft = profile.prepare(body, info)
             if operation == "preview":
                 text, lang = body.get("text"), body.get("language")
                 if not isinstance(text, str) or not 1 <= len(text) <= 500 or lang not in ("it", "en"):
@@ -58,7 +81,11 @@ def install(app, state):
             with state.configuration_lock:
                 if body.get("revision") != version() or state.model_rebuilding.is_set():
                     return jsonify(error="Configuration changed. Reload the page."), 409
-                profile.save(state.provider_path.with_name(profile.FILE), draft)
+                if draft.get("automatic"):
+                    profile.write_json(state.provider_path.with_name(auto.FILE), rules)
+                    state.auto_exceptions = rules
+                else:
+                    profile.save(state.provider_path.with_name(profile.FILE), draft)
                 state.home_profile = draft
                 state.configuration_revision += 1
                 return jsonify(revision=version())

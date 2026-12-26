@@ -1,4 +1,4 @@
-"""Deterministic bilingual planning for the explicit home profile only."""
+"""Deterministic bilingual planning for direct Assist controls."""
 from dataclasses import dataclass
 import re
 
@@ -13,6 +13,7 @@ class Action:
     row: dict
     verb: str
     options: dict
+    start: bool = False
 
 
 class Unclear(ValueError):
@@ -91,7 +92,7 @@ def clause(rows, text, lang):
         if literal:
             raise Unclear
         dest = re.sub(r"^(?:riscaldamento|termosifone|radiator|heating|temperatura|temperature) ", "", setting[1])
-        return Action(one(rows, "heat", noun(dest)), "on", {"temperature": float(setting[2].replace(",", "."))})
+        return Action(one(rows, "heat", noun(dest)), "on", {"temperature": float(setting[2].replace(",", "."))}, verb == "on")
     if heat and not literal and verb != "set":
         return Action(one(rows, "heat", noun(heat[1])), verb, {})
     if heat or not word and not value.startswith(("luce ", "light ", "lampada ")):
@@ -233,10 +234,18 @@ async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, 
 
     try:
         info = await state.hass.get_home_info()
+        if profile.get("automatic"):
+            import automatic_home
+            # The spoken command belongs to its original snapshot. A registry edit
+            # must never silently change its meaning during a running turn.
+            if automatic_home.fingerprint(info) != automatic_home.fingerprint(state.hass_info):
+                raise Unclear
         available = catalog(info)
         query = status_queries.question(text, lang)
         if query:
             role = "lights" if query == "lights" else "heat"
+            if role in profile.get("incomplete", ()):
+                raise Unclear
             found = []
             for row in rows:
                 if row["role"] != role:
@@ -287,7 +296,17 @@ async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, 
                 actions = [Action(todo, "complete", {"item": matches[0], "status": "completed"})]
         else:
             actions = resolve(rows, text, lang, listing)
+            if profile.get("incomplete"):
+                bulk = inventory.parse(text, lang, max_rooms=len(rows))
+                if bulk and not bulk.rooms and (bulk.kind == "both" or bulk.kind in profile["incomplete"]):
+                    raise Unclear
         calls = [service(a, checked(a.row, info, available), profile["degrees"]) for a in actions]
+        if profile.get("automatic"):
+            for action, (_, name, params) in zip(actions, calls):
+                if (name == "set_temperature" and info.states[action.row["id"]].state == "off"
+                        and not action.start):
+                    # Changing a setpoint alone must never explicitly start heating.
+                    params.pop("hvac_mode", None)
         ids = tuple(a.row["id"] for a in actions)
         summary = ", ".join(label(a, c[2], en) for a, c in zip(actions, calls))
         if dry_run:

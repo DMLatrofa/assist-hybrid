@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}My home · Assist Hybrid{% endblock %}
+{% block heading %}My home{% endblock %}
+{% block style %}
+.grid {display:grid;grid-template-columns: minmax(0,1.4fr) minmax(285px,1fr);gap:1.5rem;align-items:start}
+.grid section {background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1.2rem;min-width:0}
+.grid h2 {margin:0 0 .7rem;font-size:1.1rem}
+.grid p,.grid small {color:var(--muted);overflow-wrap:anywhere}
+.grid label {display:block;margin:.75rem 0}
+.grid input:not([type=checkbox]) {display:block;width:100%;margin-top:.4rem;padding:.65rem;border-radius:8px;font:inherit}
+.grid input[type=checkbox] {accent-color:var(--accent);vertical-align:middle}
+#devices button {width:100%;display:block;text-align:left;background:transparent;color:inherit;padding:.9rem .65rem;border:0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+#devices button[aria-pressed=true], #devices button:hover {background:var(--accent-soft);color:var(--accent)}
+#devices small {display:block;margin-top:.3rem;font-weight:400}
+aside {position:sticky;top:.8rem;display:grid;gap:1rem}
+#reset {margin-top:.65rem;background:var(--surface);border:1px solid var(--border);color:var(--accent)}
+#lang {padding:.4rem;border-radius:6px}
+#result {display:block;margin-top:.7rem;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:740px){.grid{grid-template-columns:minmax(0,1fr)}#devices{max-height:34vh;overflow:auto}aside{position:static}}
+{% endblock %}
+{% block content %}
+<p>Devices, rooms and names come from Home Assistant. Manage exposure in Assist. Changes sync about every 90 seconds.</p>
+<div id="notice" role="status"></div>
+<div class="grid">
+<section><h2>Assist catalog <small id="count"></small></h2>
+<label>Search<input type="search" id="search" placeholder="Device, room or alias"></label>
+<label><input id="only" type="checkbox"> Exceptions only</label>
+<div id="devices"></div></section>
+<aside>
+<section><h2 id="title">Choose a device</h2><small id="identity"></small>
+<p id="source">Only exceptions are saved here.</p>
+<form id="edit" hidden>
+<label>Extra names, separated by commas<input id="aliases" autocomplete="off"></label>
+<label id="default"><input id="primary" type="checkbox"> Main light for this room</label>
+<label><input id="exclude" type="checkbox"> Exclude from Hybrid</label>
+<button type="submit">Save exception</button>
+</form>
+<button id="reset" hidden>Use Home Assistant defaults</button>
+</section>
+<section><h2>Try a command</h2>
+<p>Preview includes unsaved changes. No actions will run.</p>
+<form id="test"><select id="lang" aria-label="Language"><option value="en">English</option><option value="it">Italiano</option></select>
+<label>Command<input id="command" required maxlength="500"></label><button>Preview</button></form>
+<output id="result" aria-live="polite"></output>
+</section></aside>
+</div>
+{% endblock %}
+{% block script %}
+<script nonce="{{ admin_nonce }}">
+const el = id => document.getElementById(id);
+let data, rows, selected;
+async function api(action,body) {
+  const response = await adminFetch("{{ url_for('house') }}/"+action,body ?
+    {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {});
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || "Refresh and try again.");
+  return result;
+}
+function report(err) {
+  el("notice").textContent=err.message;
+  el("result").textContent=err.message;
+}
+function render() {
+  const list=el("devices");
+  list.replaceChildren();
+  const term=el("search").value.toLowerCase();
+  for (const row of rows) {
+    const rule=data.rules[row.id];
+    const text=[row.room,row.id,row.label,...row.names,...(rule?.aliases||[])].join(" ");
+    if ((el("only").checked&&!rule)||!text.toLowerCase().includes(term)) continue;
+    const button=document.createElement("button"), detail=document.createElement("small");
+    button.textContent=row.label+(rule?" · Exception":"");
+    button.setAttribute("aria-pressed",String(row===selected));
+    detail.textContent=[row.room,row.role,row.stale?"Needs review":rule?.exclude?"Excluded":row.names.join(", ")||"No direct commands"].filter(Boolean).join(" · ");
+    button.append(detail);
+    button.onclick=()=>choose(row);
+    list.append(button);
+  }
+  el("count").textContent=list.childElementCount+" / "+rows.length;
+  if (!list.childElementCount) list.textContent="No matching devices.";
+}
+function choose(row) {
+  selected=row;
+  const rule=data.rules[row.id];
+  el("title").textContent=row.label;
+  el("identity").textContent=row.id;
+  el("source").textContent=row.stale?"This device changed or left Assist. Reset its old exception before editing.":
+    "Current names · "+(row.names.join(", ")||"None")+(row.members?.length?" · Group includes "+row.members.join(", "):"");
+  el("aliases").value=(rule?.aliases||[]).join(", ");
+  el("default").hidden=row.role!=="lights"||!row.area;
+  el("primary").checked=!!rule?.primary;
+  el("exclude").checked=!!rule?.exclude;
+  el("edit").hidden=row.stale;
+  el("reset").hidden=!rule;
+  el("result").textContent="";
+  render();
+}
+async function load(id) {
+  data=await api("config");
+  const names=new Map(data.profile.items.map(r=>[r.id,r.names]));
+  rows=data.catalog.map(r=>({...r,names:names.get(r.id)||[],stale:data.profile.stale.includes(r.id)}));
+  for (const key of data.profile.stale) if (!rows.some(r=>r.id===key)) rows.push({id:key,label:key,names:[],stale:true});
+  rows.sort((a,b)=>a.label.localeCompare(b.label));
+  el("notice").textContent=[...data.profile.stale,...data.profile.collisions,...data.profile.conflicts.map(c=>c.join(" · "))].join(" / ");
+  if (el("notice").textContent) el("notice").textContent="Review ambiguous names or changes · "+el("notice").textContent;
+  selected=null;
+  el("edit").hidden=el("reset").hidden=true;
+  el("title").textContent="Choose a device";
+  el("identity").textContent=el("source").textContent="";
+  const row=rows.find(r=>r.id===id);
+  if (row) choose(row); else render();
+}
+function draft() {
+  const body={revision:data.revision};
+  if (selected&&!selected.stale) Object.assign(body,{id:selected.id,pin:selected.pin,
+    aliases:el("aliases").value.split(",").map(n=>n.trim()).filter(Boolean),
+    primary:el("primary").checked,exclude:el("exclude").checked});
+  return body;
+}
+async function save(reset) {
+  const id=selected.id;
+  await api("save",{...draft(),id,confirm:true,reset});
+  await load(id);
+  el("result").textContent=reset?"Defaults restored.":"Saved locally.";
+}
+el("edit").onsubmit=e=>{e.preventDefault();save(false).catch(report)};
+el("reset").onclick=()=>save(true).catch(report);
+el("search").oninput=el("only").onchange=()=>{if (rows) render()};
+el("test").onsubmit=e=>{
+  e.preventDefault();
+  if (!data) return;
+  api("preview",{...draft(),text:el("command").value,language:el("lang").value})
+    .then(r=>{el("result").textContent=[r.message,...r.preview.map(p=>p.target+" · "+p.service+" "+JSON.stringify(p.data))].join("\n")}).catch(report);
+};
+load().catch(report);
+</script>
+{% endblock %}

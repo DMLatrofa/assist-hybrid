@@ -118,7 +118,11 @@ def load(path):
 
 
 def save(path: Path, data):
-    raw = json.dumps(validate(data), ensure_ascii=False).encode()
+    write_json(path, validate(data))
+
+
+def write_json(path, data):
+    raw = json.dumps(data, ensure_ascii=False).encode()
     if len(raw) > LIMIT:
         raise ValueError("Home profile too large.")
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:

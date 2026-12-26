@@ -8,6 +8,8 @@ services:
       args:
         GGML_NATIVE: "OFF"
         SCRIPT_AGENT_WITH_PARAKEET: "true"
+    environment:
+      HYBRID_DISCOVERY: ${HYBRID_DISCOVERY:-false}
     init: true
     command: ["/usr/src/.venv/bin/python", "/usr/src/demo.py"]
     read_only: true

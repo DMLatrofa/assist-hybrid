@@ -79,7 +79,8 @@ def install(app, state, apply_candidate):
             rows.append({**row, "current": names, "verification": {
                 name: aa.verification(state, catalog, key, name) for name in names}})
         router = getattr(state, "chat_router", None)
-        return render_template("alias.html", rows=rows, room_lights=room_lights.view(state),
+        return render_template("alias.html", auto_scripts=getattr(state, "auto_scripts", False),
+                               rows=rows, room_lights=room_lights.view(state),
                                chat_available=bool(router and router.primary and
                                                    getattr(state, "alias_chat_scope", None) != frozenset()),
                                limited_catalog=getattr(state, "alias_chat_scope", None) is not None,

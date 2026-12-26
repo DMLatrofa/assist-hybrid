@@ -51,6 +51,38 @@ def _entries(state):
     return getattr(getattr(state, "overrides", None), "room_lights", {}) or {}
 
 
+def infer_shortcuts(state):
+    """Reuse existing validated routes for additional, unambiguous HA area names."""
+    info = state.hass_info
+    result = {}
+    for area, room in info.areas.items():
+        if area in _entries(state) or area == "generali":
+            continue
+        lights = [k for k, e in info.entities.items() if e.area_id == area and e.domain == "light"]
+        target, known = _DEFAULTS.get(area, (None, []))
+        if not target and len(lights) == 1:
+            target = lights[0]
+        if target not in lights:
+            continue
+        for label in state.overrides.names.names_for("area", area, room.names):
+            try:
+                name = _clean(label)
+            except ValueError:
+                continue
+            if name in known or name in _MAIN_LIGHTS or name in _DEFAULTS["luce_fuori"][1]:
+                continue
+            result.setdefault(name, []).append((area, {"target": target, "aliases": [name]}))
+    return result
+
+
+def inferred(state):
+    cached = getattr(state, "assist_index", None)
+    if (cached and cached[0] is state.tools and cached[1] is state.hass_info
+            and cached[2] is state.overrides and cached[3] == state.configuration_revision):
+        return cached[5]
+    return {}
+
+
 def reserved_shortcut_area(state, label):
     """Find the area that owns a built-in or configured lamp shortcut."""
     tokens = tuple(words(label))
@@ -141,7 +173,8 @@ def _route(state, area, target, verb, catalog, shortcut):
 def match(state, text, *, exact_name=None):
     """Match complete room shortcuts and singular locative light requests."""
     entries = _entries(state)
-    if not entries:
+    automatic = inferred(state)
+    if not entries and not automatic:
         return False, None
     normalized = " ".join(unicodedata.normalize("NFC", text).casefold().split())
     parts = words(normalized)
@@ -151,7 +184,7 @@ def match(state, text, *, exact_name=None):
     phrase = parts[1:]
     location = locative_light_room(phrase)
     name = " ".join(location or (phrase[1:] if phrase[0] in _ARTICLES else phrase))
-    hits = []
+    hits = list(automatic.get(name, ()))
     for area, entry in entries.items():
         values = entry.get("aliases") if isinstance(entry, dict) else None
         if name in _DEFAULTS.get(area, (None, []))[1] or isinstance(values, list) and name in values:
@@ -218,6 +251,13 @@ def view(state):
                 aliases = [_clean(room.name)]
             except ValueError:
                 aliases = []
+        if not custom:
+            aliases = list(aliases)
+            for label, candidates in inferred(state).items():
+                if len(candidates) == 1 and candidates[0][0] == area:
+                    if label not in aliases:
+                        aliases.append(label)
+                    target = target or candidates[0][1]["target"]
         if target and target not in {opt["id"] for opt in options}:
             reason = "Selected light unavailable. Check the catalog or select a different light."
         if not options:

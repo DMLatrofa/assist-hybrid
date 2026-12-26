@@ -56,6 +56,10 @@
   }
 {% endblock %}
 {% block content %}
+{% if auto_scripts %}
+<section class="card"><strong>Synced from Home Assistant</strong>
+<p>Assist supplies devices, rooms and spoken names. Your Home Assistant scripts still run each action. Only add exceptions here for nicknames and room defaults.</p></section>
+{% endif %}
 <meta name="alias-csrf" content="{{ csrf }}">
 {% if room_lights|default(none) is not none %}
 <section id="rooms-settings" class="card rooms-section" lang="en" aria-labelledby="rooms-title"

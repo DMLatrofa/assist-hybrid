@@ -199,11 +199,13 @@
 <div class="shell">
 <nav aria-label="Main navigation">
   <a href="{{ url_for('house') }}" class="{{ 'active' if request.endpoint == 'house' else '' }}">My home</a>
+  {% if not discovered %}
   <a href="{{ url_for('index') }}" class="{{ 'active' if request.endpoint == 'index' else '' }}"
      {% if request.endpoint == 'index' %}aria-current="page"{% endif %}>Scripts</a>
   <a href="{{ url_for('names_page') }}" class="{{ 'active' if request.endpoint in ('names_page', 'names_field_page') else '' }}"
      {% if request.endpoint in ('names_page', 'names_field_page') %}aria-current="page"{% endif %}>Names</a>
   <a href="{{ url_for('alias_page') }}" class="{{ 'active' if request.endpoint == 'alias_page' else '' }}">Aliases and verification</a>
+  {% endif %}
   <a href="{{ url_for('test_page') }}" class="{{ 'active' if request.endpoint == 'test_page' else '' }}"
      {% if request.endpoint == 'test_page' %}aria-current="page"{% endif %}>Test</a>
   <a href="{{ url_for('settings_page') }}" class="{{ 'active' if request.endpoint == 'settings_page' else '' }}"
