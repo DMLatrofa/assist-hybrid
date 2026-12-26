@@ -1,0 +1,667 @@
+{% extends "base.html" %}
+{% block title %}Script Agent - Alias{% endblock %}
+{% block heading %}Alias e verifica{% endblock %}
+{% block style %}
+  #main-content { max-width: 62rem; margin-inline: auto; }
+  section.card { padding: 1.1rem; }
+  section p { margin: .6rem 0; }
+  section label { display: grid; gap: .3rem; min-width: 0; font-size: .9rem; }
+  section input, section select { width: 100%; padding: .6rem; border-radius: .4rem; font: inherit; }
+  #chat-form, .alias-fields { display: grid; gap: .75rem; align-items: end; margin-bottom: .85rem; }
+  #chat-form { grid-template-columns: minmax(0, 1fr) auto; }
+  .alias-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (max-width: 640px) { .alias-fields, #chat-form { grid-template-columns: minmax(0, 1fr); } }
+  #chat-log, pre, #verification-status, #message { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #chat-log:not(:empty), pre { background: var(--surface-subtle); padding: .8rem; border-radius: .4rem; }
+  #chat-test-offer, #undo, #test-result { margin-top: .75rem; }
+  #message:not(:empty) { font-weight: 600; }
+  .rooms-section { border-top: 3px solid var(--accent); overflow-wrap: anywhere; }
+  .rooms-section > header { margin-bottom: 1rem; }
+  .rooms-section > header p { color: var(--muted); margin: .25rem 0 0; }
+  .rooms-layout, .rooms-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+  .rooms-editor, .rooms-chat, .rooms-preview { min-width: 0; border-radius: .55rem; padding: 1rem; }
+  .rooms-editor, .rooms-chat { border: 1px solid var(--border); }
+  .rooms-chat { background: var(--surface-subtle); }
+  .rooms-section h3 { font-size: 1rem; margin: 0; }
+  .rooms-section h4 { font-size: .9rem; margin: 0; }
+  #rooms-form, #rooms-chat-form { display: grid; gap: .75rem; }
+  .rooms-actions, .rooms-examples { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .rooms-examples button { font-size: .82rem; padding: .3rem .55rem; text-align: left; }
+  #rooms-chat-form { margin-top: .75rem; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  #rooms-chat-log:not(:empty) {
+    max-height: 17rem; overflow: auto; margin: .75rem 0; padding: .25rem .75rem;
+    background: var(--surface); border: 1px solid var(--border); border-radius: .4rem;
+  }
+  #rooms-chat-log p { white-space: pre-wrap; }
+  .rooms-preview { margin-top: 1rem; border: 1px solid var(--accent); background: var(--accent-soft); }
+  .rooms-comparison { margin: .75rem 0; }
+  .rooms-comparison > div { background: var(--surface); border-radius: .4rem; padding: .75rem; }
+  .rooms-comparison dl { margin: .4rem 0 0; }
+  .rooms-comparison dt { color: var(--muted); font-size: .85rem; }
+  .rooms-comparison dd { margin: 0 0 .4rem; font-weight: 600; }
+  .rooms-comparison dd:last-child { margin-bottom: 0; }
+  #rooms-preview-commands { margin: .25rem 0 .75rem; padding-inline-start: 1.25rem; }
+  .rooms-overview { margin-top: .9rem; border-top: 1px solid var(--border); padding-top: .8rem; }
+  .rooms-overview summary { cursor: pointer; font-weight: 600; }
+  #rooms-list { padding: 0; margin: .5rem 0 0; list-style: none; }
+  #rooms-list li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .5rem;
+    padding: .45rem .25rem; border-bottom: 1px solid var(--border); }
+  #rooms-list li:last-child { border-bottom: 0; }
+  #rooms-reason { margin: 0; }
+  #rooms-status:empty { margin: 0; }
+  @media (max-width: 700px) { .rooms-layout { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 420px) {
+    #rooms-chat-form, .rooms-comparison { grid-template-columns: minmax(0, 1fr); }
+    .rooms-preview, .rooms-editor, .rooms-chat { padding: .75rem; }
+  }
+{% endblock %}
+{% block content %}
+<meta name="alias-csrf" content="{{ csrf }}">
+{% if room_lights|default(none) is not none %}
+<section id="rooms-settings" class="card rooms-section" lang="it" aria-labelledby="rooms-title"
+         data-can-save="{{ 'yes' if can_save else 'no' }}">
+<header>
+  <h2 id="rooms-title">Luci principali per stanza</h2>
+  <p>Scegli la luce da usare con comandi brevi come «Accendi cucina» e «Spegni cucina». I nomi espliciti delle lampadine restano invariati.</p>
+</header>
+<p id="rooms-empty" hidden>Non ci sono stanze configurabili nel catalogo.</p>
+{% if not can_save %}<p>Il salvataggio locale delle preferenze non è configurato.</p>{% endif %}
+<div id="rooms-tools" class="rooms-layout">
+  <div class="rooms-editor">
+    <h3>Configura una stanza</h3>
+    <p id="rooms-mode" class="muted"></p>
+    <form id="rooms-form">
+      <label>Stanza <select id="rooms-area" required disabled></select></label>
+      <label>Luce principale <select id="rooms-target" aria-describedby="rooms-reason" required disabled></select></label>
+      <p id="rooms-reason" class="muted" hidden></p>
+      <label>Nomi brevi <input id="rooms-aliases" aria-describedby="rooms-alias-help" placeholder="sala, salone"
+                           required maxlength="650" disabled>
+        <span id="rooms-alias-help" class="muted">Da 1 a 12 nomi, separati da virgole e senza articolo iniziale. Massimo 48 caratteri per nome.</span>
+      </label>
+      <div class="rooms-actions">
+        <button id="rooms-prepare" type="submit" disabled>Mostra anteprima</button>
+        <button id="rooms-reset" type="button" class="secondary" disabled>Ripristina predefiniti</button>
+      </div>
+    </form>
+  </div>
+  <div class="rooms-chat">
+    <h3>Chat locale</h3>
+    <p>Scrivi come vuoi chiamare una stanza o quale luce usare. La chat elabora le richieste su questo server.</p>
+    <div id="rooms-examples" class="rooms-examples" aria-label="Esempi di richieste">
+      <button type="button" class="secondary" disabled>Per cucina usa Luce cucina</button>
+      <button type="button" class="secondary" disabled>Quando dico sala intendo Luce salone</button>
+      <button type="button" class="secondary" disabled>Ripristina cucina</button>
+    </div>
+    <div id="rooms-chat-log" role="log" aria-label="Conversazione sulle luci delle stanze"></div>
+    <form id="rooms-chat-form">
+      <label>Richiesta <input id="rooms-chat-text" required maxlength="500" disabled></label>
+      <button id="rooms-chat-send" type="submit" disabled>Invia</button>
+    </form>
+  </div>
+</div>
+<div id="rooms-preview" class="rooms-preview" hidden aria-labelledby="rooms-preview-title" role="region">
+  <h3 id="rooms-preview-title" tabindex="-1"></h3>
+  <div class="rooms-comparison">
+    <div><h4>Prima</h4>
+      <dl>
+        <dt>Luce principale</dt><dd id="rooms-before-target"></dd>
+        <dt>Nomi brevi</dt><dd id="rooms-before-aliases"></dd>
+      </dl>
+    </div>
+    <div><h4>Dopo</h4>
+      <dl>
+        <dt>Luce principale</dt><dd id="rooms-after-target"></dd>
+        <dt>Nomi brevi</dt><dd id="rooms-after-aliases"></dd>
+      </dl>
+    </div>
+  </div>
+  <div id="rooms-commands" hidden>
+    <h4>Esempi di comandi con questa configurazione</h4>
+    <ul id="rooms-preview-commands"></ul>
+  </div>
+  <div class="rooms-actions">
+    <button id="rooms-confirm" type="button">Conferma e salva</button>
+    <button id="rooms-cancel" type="button" class="secondary">Annulla</button>
+  </div>
+</div>
+<p id="rooms-status" role="status" aria-live="polite" tabindex="-1"></p>
+<a id="rooms-reload" href="{{ url_for('alias_page') }}" hidden>Ricarica la pagina</a>
+<details id="rooms-overview" class="rooms-overview">
+  <summary>Associazioni attuali</summary>
+  <ul id="rooms-list"></ul>
+</details>
+</section>
+{% endif %}
+<script id="room-lights-data" type="application/json">{{ room_lights|default(none)|tojson }}</script>
+<h2>Alias di dispositivi e stanze</h2>
+<p>Qui puoi assegnare altri nomi agli elementi del catalogo. I permessi di controllo restano invariati.</p>
+{% if chat_available %}
+<section class="card">
+<h2>Chat di configurazione degli alias</h2>
+<p>Il provider configurato riceve i messaggi e i risultati delle ricerche nel catalogo.
+{% if limited_catalog %}La chat può consultare solo i dispositivi e le aree autorizzati. Per gli altri usa l'editor manuale.{% endif %}</p>
+<form id="chat-form"><label>Richiesta <input id="chat-text" required maxlength="2000" placeholder="Chiama scrivania la luce vicino al PC"></label>
+<button id="chat-send">Invia</button></form>
+<div id="chat-log" role="log"></div>
+<div id="chat-test-offer" hidden>
+<button id="chat-test-preview">Sì, prepara l'anteprima</button>
+<button id="chat-test-dismiss" class="secondary">Non ora</button>
+</div>
+</section>
+{% else %}<p>Per questi alias è disponibile l’editor manuale.</p>{% endif %}
+<section class="card">
+<h2>Editor manuale</h2>
+<div class="alias-fields">
+<label>Cerca <input id="filter" type="search" placeholder="Nome, ID, dominio"></label>
+<label>Elemento <select id="target">{% for row in rows %}
+<option value='{{ [row.kind, row.id]|tojson }}'>{{ row.kind }} · {{ row.id }} · {{ row.current|join(", ") }}{% if row.kind == "entity" and not row.exposed %} · non esposta{% endif %}</option>
+{% endfor %}</select></label>
+<label>Alias separati da virgola <input id="names" placeholder="scrivania"></label>
+<label>Salva in <select id="destination"><option value="agent">Solo agente</option><option value="ha">Registro Home Assistant</option></select></label>
+</div>
+<button id="preview" {% if not can_save %}disabled{% endif %}>Anteprima</button>
+</section>
+<section id="proposal" class="card" hidden><h2>Anteprima delle modifiche</h2>
+<pre id="diff" tabindex="-1"></pre><button id="confirm">Conferma e salva</button>
+<button id="cancel" class="secondary">Annulla</button></section>
+<button id="undo" hidden>Prepara annullamento</button>
+<section class="card"><h2>Verifica fisica facoltativa</h2>
+<p>Controlla l'alias e il comando. L'esecuzione richiede il tuo consenso dopo l'anteprima.</p>
+<p id="verification-status"></p>
+<div class="alias-fields">
+<label>Alias <input id="test-alias"></label>
+<label>Comando <input id="command" placeholder="Accendi scrivania"></label>
+</div>
+<button id="test-preview">Prepara test</button>
+<div id="test-panel" hidden><pre id="test-details" tabindex="-1"></pre>
+<button id="test-run">Consento l'esecuzione</button>
+<button id="test-skip" class="secondary">Salta</button></div>
+<div id="test-result" hidden>
+<p id="result-question">Il dispositivo corretto ha reagito senza effetti indesiderati?</p>
+<button data-result="correct">Sì</button><button data-result="wrong">No</button>
+<button data-result="inconclusive">Inconcludente</button></div>
+<div id="restore-panel" hidden><p id="restore-question"></p>
+<button id="restore">Prepara ripristino</button>
+<button id="restore-dismiss" class="secondary">Lascia così</button></div>
+</section>
+<p id="message" role="status" aria-live="polite"></p>
+<script id="catalog-data" type="application/json">{{ rows|tojson }}</script>
+{% endblock %}
+{% block script %}
+<script nonce="{{ admin_nonce }}">
+const rows = JSON.parse(document.getElementById("catalog-data").textContent);
+const $ = id => document.getElementById(id);
+let proposal, undoToken, test, pendingResult, restoreInfo;
+let running = false;
+let testVersion = 0;
+const history = [];
+async function post(path, data) {
+  const response = await adminFetch("{{ url_for('alias_page') }}" + path, {
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)
+  });
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(Error(result.error || "Operazione non riuscita"), {status:response.status});
+  return result;
+}
+function status(text) { $("message").textContent = text; }
+function selected() {
+  const [kind,id] = JSON.parse($("target").value || "[]");
+  return {kind,id};
+}
+function findRow(key) { return rows.find(r => r.kind === key.kind && r.id === key.id); }
+function targetOption(key) { return $("target").options[rows.indexOf(findRow(key))]; }
+function filterTargets() {
+  const q = $("filter").value.toLowerCase();
+  for (const option of $("target").options) option.hidden = !option.textContent.toLowerCase().includes(q);
+}
+function selectTarget(key) {
+  const option = targetOption(key);
+  if (!option) return;
+  if (option.hidden) {
+    $("filter").value = "";
+    filterTargets();
+  }
+  $("target").value = option.value;
+}
+function showVerification() {
+  const row = findRow(selected());
+  $("verification-status").textContent = row ? row.current.map(n => {
+    const verification = row.verification[n];
+    return n + " · " + verification.status +
+      (verification.timestamp ? " · " + verification.timestamp : "");
+  }).join(" | ") : "";
+}
+function updateTarget(alias, destination) {
+  const row = findRow(selected());
+  if (!row) return;
+  $("names").value = row.current.join(", ");
+  $("test-alias").value = alias ?? row.current[0] ?? "";
+  $("destination").options[1].disabled = row.kind === "device";
+  if (destination || row.kind === "device") $("destination").value = destination || "agent";
+  showVerification();
+}
+async function refreshTargets(targets) {
+  await Promise.all(targets.map(async key => {
+    const row = findRow(key);
+    if (!row) return;
+    const query = new URLSearchParams({kind:key.kind, id:key.id});
+    const response = await adminFetch("{{ url_for('alias_catalog') }}?" + query);
+    if (!response.ok) throw Error("Ricarica la pagina per aggiornare il catalogo.");
+    Object.assign(row, await response.json());
+    targetOption(key).textContent = [row.kind, row.id, row.current.join(", ")].join(" · ") +
+      (row.kind === "entity" && !row.exposed ? " · non esposta" : "");
+  }));
+  filterTargets();
+  showVerification();
+}
+function dismissOffer() {
+  if ($("chat-test-offer")) $("chat-test-offer").hidden = true;
+}
+function clearPreview() {
+  testVersion += 1;
+  test = undefined;
+  $("test-panel").hidden = true;
+  $("test-preview").disabled = false;
+  dismissOffer();
+}
+function waitingForResult() {
+  if (!running && !pendingResult && !restoreInfo) return false;
+  status("Completa la verifica in corso prima di continuare.");
+  return true;
+}
+function previousNames(change) {
+  return change.destination === "ha" ? change.registry_before ?? change.before : change.before;
+}
+function showProposal(data, source) {
+  proposal = {...data, source};
+  clearPreview();
+  $("diff").textContent = data.proposal.changes.map(c =>
+    c.kind + " " + c.id + " (" + (c.destination === "ha" ? "Registro Home Assistant" : "Solo agente") +
+    ")\nPrima: " + previousNames(c).join(", ") +
+    (c.destination === "ha" && JSON.stringify(c.before) !== JSON.stringify(previousNames(c)) ?
+      "\nNomi locali che verranno sostituiti: " + c.before.join(", ") : "") +
+    "\nDopo: " + c.after.join(", ") + (c.collisions.length ? "\nCollisioni: " +
+    JSON.stringify(c.collisions) : "")).join("\n\n");
+  $("proposal").hidden = false;
+  $("confirm").disabled = data.proposal.changes.some(c => c.collisions.length);
+  $("diff").focus();
+}
+function takeProposal() {
+  const current = proposal;
+  proposal = undefined;
+  $("proposal").hidden = true;
+  return current;
+}
+function action(fn) { return async () => { try { await fn(); } catch(e) { status(e.message); } }; }
+$("filter").oninput = filterTargets;
+$("target").onchange = () => {
+  clearPreview();
+  $("command").value = "";
+  updateTarget();
+};
+$("names").oninput = $("test-alias").oninput = $("command").oninput = clearPreview;
+$("destination").onchange = clearPreview;
+$("preview").onclick = action(async () => showProposal(await post("/propose", {changes:[
+  {...selected(), names:$("names").value.split(",").map(s=>s.trim()).filter(Boolean),
+   destination:$("destination").value}]})));
+$("confirm").onclick = action(async () => {
+  if (waitingForResult()) return;
+  const current = takeProposal();
+  if (!current) return;
+  clearPreview();
+  $("command").value = "";
+  const data = await post("/confirm", {token:current.token, consent:true});
+  clearPreview();
+  undoToken = data.undo_token;
+  $("undo").hidden = false;
+  status("Salvato.");
+  await refreshTargets(data.targets);
+  clearPreview();
+  $("command").value = "";
+  if (data.targets.length !== 1) {
+    const row = findRow(selected());
+    if (row && data.targets.some(target => findRow(target) === row)) {
+      const alias = $("test-alias").value;
+      updateTarget(row.current.includes(alias) ? alias : "");
+    }
+    return;
+  }
+  const target = data.targets[0];
+  const change = current.proposal.changes[0];
+  const row = findRow(target);
+  if (!row) return;
+  selectTarget(target);
+  const previous = new Set(previousNames(change).map(name => name.toLowerCase()));
+  const added = row.current.filter(name => !previous.has(name.toLowerCase()));
+  const alias = added.length === 1 ? added[0] : "";
+  updateTarget(added.length ? alias : undefined, change.destination);
+  if (!alias || current.source === "undo" || row.kind !== "entity" ||
+      row.domain !== "light" || !row.exposed) return;
+  $("command").value = "Accendi " + alias;
+  if (current.source === "chat") {
+    $("chat-log").textContent += "\n\nAlias salvato. Vuoi provare la luce «" + alias +
+      "» con il comando «" + $("command").value + "»?";
+    $("chat-test-offer").hidden = false;
+    $("chat-test-preview").focus();
+  }
+});
+$("cancel").onclick = action(async () => {
+  const current = takeProposal();
+  if (!current) return;
+  await post("/cancel", {token:current.token});
+  status("Annullato.");
+});
+$("undo").onclick = action(async () => {
+  const token = undoToken;
+  if (!token) return;
+  undoToken = undefined;
+  $("undo").hidden = true;
+  showProposal(await post("/undo", {token, consent:true}), "undo");
+});
+if ($("chat-form")) $("chat-form").onsubmit = async e => {
+  e.preventDefault();
+  if ($("chat-send").disabled) return;
+  const text = $("chat-text").value;
+  $("chat-text").disabled = $("chat-send").disabled = true;
+  $("chat-send").textContent = "Cerco…";
+  takeProposal();
+  dismissOffer();
+  try {
+    const data = await post("/chat", {text, history});
+    history.push({user:text, assistant:data.message});
+    $("chat-log").textContent += ($("chat-log").textContent ? "\n\n" : "") +
+      "Tu · " + text + "\nAssistente · " + data.message;
+    if (data.proposal) showProposal(data, "chat");
+    $("chat-text").value = "";
+  } catch(err) { status(err.message); }
+  finally {
+    $("chat-text").disabled = $("chat-send").disabled = false;
+    $("chat-send").textContent = "Invia";
+  }
+};
+async function previewTest(restoreToken) {
+  if (waitingForResult() || test?.restoring) return;
+  clearPreview();
+  const version = testVersion;
+  const target = selected();
+  if (restoreToken) $("test-preview").disabled = true;
+  let data;
+  try {
+    data = await post("/test/preview", restoreToken ? {restore_token:restoreToken} :
+      {...target, alias:$("test-alias").value, command:$("command").value});
+  } catch (error) {
+    if (version === testVersion) clearPreview();
+    throw error;
+  }
+  if (version !== testVersion) return;
+  test = {token:data.token, target, restoring:!!restoreToken, command:data.command};
+  $("test-details").textContent = JSON.stringify({target:data.target, comando:data.command,
+    azione:data.action, membri:data.members, osservati:data.observed}, null, 2);
+  $("test-panel").hidden = false;
+}
+$("test-preview").onclick = action(previewTest);
+if ($("chat-test-offer")) {
+  $("chat-test-preview").onclick = action(async () => {
+    if ($("chat-test-offer").hidden) return;
+    await previewTest();
+    if (!$("test-panel").hidden) $("test-details").focus();
+  });
+  $("chat-test-dismiss").onclick = dismissOffer;
+}
+$("test-skip").onclick = action(async () => {
+  if (!test) return;
+  const {token, target, restoring} = test;
+  clearPreview();
+  const data = await post("/test/skip", {token});
+  status((restoring ? "Ripristino saltato" : "Test saltato") + " · " + data.status + ".");
+  await refreshTargets([target]);
+});
+$("test-run").onclick = action(async () => {
+  if (!test || waitingForResult()) return;
+  const {token, target, command, restoring} = test;
+  clearPreview();
+  running = true;
+  status("Attendo la risposta di Home Assistant…");
+  try {
+    const data = await post("/test/run", {token, consent:true});
+    pendingResult = {token:data.token, restoring};
+    status("Prima: " + JSON.stringify(data.before) + " · Dopo: " + JSON.stringify(data.after) +
+      " · Esito: " + data.outcome);
+    $("result-question").textContent = "«" + command + "» su " + target.id +
+      (restoring ? " · Lo stato iniziale è stato ripristinato?" :
+       " · Ha reagito solo il dispositivo previsto, senza effetti indesiderati?");
+    $("test-result").hidden = false;
+  } finally { running = false; }
+});
+for (const btn of document.querySelectorAll("[data-result]")) btn.onclick = action(async () => {
+  if (!pendingResult) return;
+  const {token, restoring} = pendingResult;
+  pendingResult = undefined;
+  $("test-result").hidden = true;
+  running = true;
+  let data;
+  try {
+    data = await post("/test/confirm", {token, result:btn.dataset.result});
+  } finally { running = false; }
+  status((restoring ? "Verifica dell'alias invariata · " : "") + data.status);
+  if (data.restore && data.restore_token) {
+    restoreInfo = data;
+    $("restore-question").textContent = "Vuoi " + data.restore + " «" + data.alias +
+      "» (" + data.id + ") per ripristinare lo stato iniziale?";
+    $("restore-panel").hidden = false;
+  }
+  await refreshTargets([data]);
+});
+function dismissRestore() {
+  $("restore-panel").hidden = true;
+  restoreInfo = undefined;
+}
+$("restore-dismiss").onclick = dismissRestore;
+$("restore").onclick = action(async () => {
+  if (!restoreInfo) return;
+  const info = restoreInfo;
+  dismissRestore();
+  selectTarget(info);
+  updateTarget(info.alias);
+  $("command").value = (info.restore === "spegnere" ? "Spegni " : "Accendi ") + info.alias;
+  await previewTest(info.restore_token);
+});
+if ($("target").options.length) updateTarget();
+
+const initialRoomLights = JSON.parse($("room-lights-data")?.textContent || "null");
+if (initialRoomLights) {
+  let roomLights = initialRoomLights;
+  let roomBusy = false;
+  let roomProposal;
+  let roomChatContext;
+  const roomCanSave = $("rooms-settings").dataset.canSave === "yes";
+  const roomExamples = document.querySelectorAll("#rooms-examples button");
+  const currentRoom = () => roomLights.rooms.find(room => room.id === $("rooms-area").value);
+  const namesText = names => names.join(", ") || "Nessun nome breve";
+  const targetText = (name, id) => id ? (name ? name + " (" + id + ")" : id) : name || "Nessuna luce scelta";
+
+  function roomOption(value, label) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    return option;
+  }
+
+  function syncRoomControls() {
+    const room = currentRoom();
+    const waiting = roomBusy || Boolean(roomProposal);
+    const locked = waiting || !roomCanSave;
+    const mayEdit = !locked && Boolean(room?.options.length);
+    $("rooms-area").disabled = waiting || !room;
+    $("rooms-target").disabled = $("rooms-aliases").disabled = !mayEdit;
+    $("rooms-prepare").disabled = !mayEdit || !$("rooms-target").value;
+    $("rooms-reset").disabled = locked || !room?.custom;
+    $("rooms-chat-text").disabled = $("rooms-chat-send").disabled = locked || !room;
+    for (const example of roomExamples) example.disabled = $("rooms-chat-send").disabled;
+    $("rooms-confirm").disabled = $("rooms-cancel").disabled = roomBusy;
+  }
+
+  function showRoomSettings() {
+    const room = currentRoom();
+    const options = room?.options ?? [];
+    const select = $("rooms-target");
+    select.replaceChildren(roomOption("", options.length ? "Scegli una luce" : "Nessuna luce disponibile"),
+      ...options.map(light => roomOption(light.id,
+        options.some(other => other.id !== light.id && other.name === light.name) ?
+          light.name + " (" + light.id + ")" : light.name)));
+    select.value = options.some(light => light.id === room?.target) ? room.target : "";
+    $("rooms-aliases").value = room?.aliases.join(", ") ?? "";
+    $("rooms-mode").textContent = room?.custom ? "Preferenze personalizzate" : "Configurazione predefinita";
+    $("rooms-reason").textContent = room?.reason ?? "";
+    $("rooms-reason").hidden = !room?.reason;
+    syncRoomControls();
+  }
+
+  function renderRoomLights(preferredArea) {
+    const rooms = roomLights.rooms;
+    $("rooms-empty").hidden = Boolean(rooms.length);
+    $("rooms-overview").hidden = $("rooms-tools").hidden = !rooms.length;
+    const area = $("rooms-area");
+    area.replaceChildren(...rooms.map(room => roomOption(room.id, room.name)));
+    area.value = rooms.some(room => room.id === preferredArea) ? preferredArea : rooms[0]?.id ?? "";
+    $("rooms-list").replaceChildren(...rooms.map(room => {
+      const row = document.createElement("li");
+      const name = document.createElement("strong");
+      const association = document.createElement("span");
+      const names = document.createElement("span");
+      name.textContent = room.name;
+      association.textContent = targetText(room.options.find(light => light.id === room.target)?.name || room.target);
+      names.className = "muted";
+      names.textContent = namesText(room.aliases);
+      association.append(document.createElement("br"), names);
+      row.append(name, association);
+      return row;
+    }));
+    showRoomSettings();
+  }
+
+  function showRoomPreview(data) {
+    const preview = data.preview;
+    roomProposal = data;
+    $("rooms-preview-title").textContent = (preview.reset ? "Ripristino predefiniti · " : "Modifica · ") + preview.area_name;
+    $("rooms-before-target").textContent = targetText(preview.previous_target_name, preview.previous_target);
+    $("rooms-before-aliases").textContent = namesText(preview.previous_aliases);
+    $("rooms-after-target").textContent = targetText(preview.target_name, preview.target);
+    $("rooms-after-aliases").textContent = namesText(preview.aliases);
+    $("rooms-preview-commands").replaceChildren(...preview.commands.map(command => {
+      const item = document.createElement("li");
+      item.textContent = command;
+      return item;
+    }));
+    $("rooms-commands").hidden = !preview.commands.length;
+    $("rooms-preview").hidden = false;
+  }
+
+  function dismissRoomPreview() {
+    roomProposal = undefined;
+    $("rooms-preview").hidden = true;
+  }
+
+  function appendRoomMessage(speaker, text) {
+    const log = $("rooms-chat-log");
+    const line = document.createElement("p");
+    line.textContent = speaker + " · " + text;
+    log.append(line);
+    log.tabIndex = 0;
+    log.scrollTop = log.scrollHeight;
+  }
+
+  async function roomRequest(focusId, send) {
+    if (roomBusy) return;
+    roomBusy = true;
+    $("rooms-status").textContent = "";
+    $("rooms-reload").hidden = true;
+    syncRoomControls();
+    try {
+      await send();
+    } catch (error) {
+      $("rooms-status").textContent = error.message;
+      if (error.status === 409 || error.status === 410) {
+        $("rooms-reload").hidden = false;
+        roomChatContext = undefined;
+      }
+      focusId = "rooms-status";
+    } finally {
+      roomBusy = false;
+      syncRoomControls();
+      $(roomProposal ? "rooms-preview-title" : focusId).focus();
+    }
+  }
+
+  async function proposeRoomChange(change) {
+    const data = await post("/rooms/propose", {revision:roomLights.revision, area:currentRoom().id, ...change});
+    roomChatContext = undefined;
+    $("rooms-status").textContent = data.message;
+    showRoomPreview(data);
+  }
+
+  $("rooms-area").onchange = showRoomSettings;
+  $("rooms-target").onchange = syncRoomControls;
+  $("rooms-form").onsubmit = event => {
+    event.preventDefault();
+    if ($("rooms-prepare").disabled) return;
+    const aliases = $("rooms-aliases").value.split(",").map(name => name.trim()).filter(Boolean);
+    return roomRequest("rooms-prepare", async () => {
+      if (!aliases.length || aliases.length > 12 || aliases.some(name => name.length > 48)) {
+        throw Error("Inserisci da 1 a 12 nomi brevi, di massimo 48 caratteri ciascuno.");
+      }
+      await proposeRoomChange({target:$("rooms-target").value, aliases});
+    });
+  };
+  $("rooms-reset").onclick = () => {
+    if ($("rooms-reset").disabled) return;
+    return roomRequest("rooms-reset", () => proposeRoomChange({reset:true}));
+  };
+  for (const example of roomExamples) example.onclick = () => {
+    $("rooms-chat-text").value = example.textContent.trim();
+    roomChatContext = undefined;
+    $("rooms-chat-text").focus();
+  };
+  $("rooms-chat-form").onsubmit = event => {
+    event.preventDefault();
+    const text = $("rooms-chat-text").value.trim();
+    if ($("rooms-chat-send").disabled || !text) return;
+    return roomRequest("rooms-chat-text", async () => {
+      const request = {revision:roomLights.revision, text};
+      if (roomChatContext) request.context = roomChatContext;
+      roomChatContext = undefined;
+      const data = await post("/rooms/chat", request);
+      appendRoomMessage("Tu", text);
+      appendRoomMessage("Assistente", data.message);
+      $("rooms-chat-text").value = "";
+      roomChatContext = data.context;
+      if (data.preview) showRoomPreview(data);
+    });
+  };
+  $("rooms-confirm").onclick = () => {
+    if (!roomProposal) return;
+    return roomRequest("rooms-status", async () => {
+      const {token, preview} = roomProposal;
+      try {
+        const data = await post("/rooms/confirm", {token, consent:true});
+        roomLights = data.room_lights;
+        renderRoomLights(preview.area);
+        $("rooms-status").textContent = data.message;
+      } finally {
+        dismissRoomPreview();
+      }
+    });
+  };
+  $("rooms-cancel").onclick = () => {
+    if (!roomProposal) return;
+    return roomRequest("rooms-status", async () => {
+      const {token} = roomProposal;
+      dismissRoomPreview();
+      await post("/rooms/cancel", {token});
+      $("rooms-status").textContent = "Modifica annullata.";
+    });
+  };
+  renderRoomLights();
+}
+</script>
+{% endblock %}

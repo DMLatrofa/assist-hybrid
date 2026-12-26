@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Script Agent - Diagnostics{% endblock %}
+{% block heading %}Diagnostics{% endblock %}
+{% block content %}
+{% include "audio_debug.html" %}
+<p><a href="{{ url_for('diagnostics_json') }}" download="script-agent-diagnostics.json">Download JSON</a></p>
+{% if enabled %}
+<details class="card" id="hybrid-timings">
+  <summary>Script Agent Hybrid · Assist timings</summary>
+  <p>Last 10 runs in Home Assistant, newest first. STT starts at voice detection end.
+     Total ends at the TTS event. Phone playback, network buffering and silence detection are excluded.</p>
+  <button type="button" id="read-timings">Read timings from Home Assistant</button>
+  <p role="status" id="timing-note"></p>
+  <div class="table-scroll"><table hidden id="timing-table">
+    <thead><tr><th>STT (ms)</th><th>Intent (ms)</th><th>TTS (ms)</th><th>Total (ms)</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+</details>
+<script nonce="{{ admin_nonce }}">
+document.getElementById("read-timings").addEventListener("click", async function () {
+  const table = document.getElementById("timing-table");
+  const note = document.getElementById("timing-note");
+  this.disabled = true;
+  table.hidden = true;
+  table.tBodies[0].replaceChildren();
+  note.textContent = "Reading timings…";
+  try {
+    const response = await fetch("{{ url_for('hybrid_metrics') }}", {cache:"no-store"});
+    if (!response.ok) throw new Error();
+    const {runs} = await response.json();
+    for (const run of runs) {
+      const row = table.tBodies[0].insertRow();
+      for (const key of ["stt_ms", "intent_ms", "tts_ms", "vad_to_tts_end_ms"]) {
+        row.insertCell().textContent = run[key] ?? "—";
+      }
+    }
+    table.hidden = !runs.length;
+    note.textContent = runs.length ? "A dash indicates missing timing data." : "No recent pipeline timings.";
+  } catch {
+    note.textContent = "No timing data available from Home Assistant.";
+  } finally { this.disabled = false; }
+});
+</script>
+{% endif %}
+{% if not enabled %}<p>Diagnostic history is disabled.</p>
+{% elif not events %}<p>No recent events.</p>
+{% else %}
+<div class="card table-scroll">
+<table>
+  <thead><tr><th>Time (UTC)</th><th>Source</th><th>Outcome</th><th>Total (ms)</th><th>Stages</th><th>Validation and calls</th></tr></thead>
+  <tbody>
+  {% for event in events %}
+  <tr>
+    <td>{{ event.time }}</td><td>{{ event.source }}</td><td>{{ event.outcome }}</td><td class="num">{{ event.latency_ms }}</td>
+    <td>{% for step in event.stages %}
+      {{ step.stage }}{% if step.provider %} · {{ step.provider }}{% endif %} · {{ step.latency_ms }} ms{% if not step.success %} · failed{% endif %}<br>
+      {% if step.first_pass_ms is defined %}Parakeet {{ step.first_pass_ms }} ms{% if step.primary_ms is defined %} · Wyoming {{ step.primary_ms }} ms{% endif %}<br>{% endif %}
+    {% endfor %}</td>
+    <td>{% if event.issues %}{{ event.issues|join(", ") }}<br>{% endif %}
+      {% if event.calls %}{{ event.calls|join(", ") }}<br>{% endif %}
+      {% if event.corrections %}{{ event.corrections }} corrected audio samples{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

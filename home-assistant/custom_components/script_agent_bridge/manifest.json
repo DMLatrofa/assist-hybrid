@@ -1,0 +1,11 @@
+{
+  "domain": "script_agent_bridge",
+  "name": "Script Agent audio bridge",
+  "version": "0.2.1",
+  "documentation": "https://github.com/DMLatrofa/assist-hybrid",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["conversation", "stt", "websocket_api"],
+  "requirements": ["wyoming==1.11.0"],
+  "iot_class": "local_push"
+}

@@ -1,0 +1,58 @@
+name: script-agent-rc
+services:
+  script-agent:
+    image: ${SCRIPT_AGENT_CPU_IMAGE:-script-agent:cpu-rc}
+    build:
+      context: .
+      target: standalone
+      args:
+        GGML_NATIVE: "OFF"
+        SCRIPT_AGENT_UID: ${SCRIPT_AGENT_UID:-1000}
+        SCRIPT_AGENT_GID: ${SCRIPT_AGENT_GID:-1000}
+        SCRIPT_AGENT_WITH_PARAKEET: ${SCRIPT_AGENT_WITH_PARAKEET:-false}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: ${SCRIPT_AGENT_CPUS:-4}
+    mem_limit: ${SCRIPT_AGENT_MEMORY:-8g}
+    pids_limit: 256
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    ports:
+      - "127.0.0.1:${SCRIPT_AGENT_WEB_PORT:-15006}:5000"
+      - "${SCRIPT_AGENT_WYOMING_BIND:-127.0.0.1}:${SCRIPT_AGENT_WYOMING_PORT:-10506}:10500"
+    environment:
+      SCRIPT_AGENT_HASS_API: ${SCRIPT_AGENT_HASS_API:?Set the Home Assistant API URL}
+      SCRIPT_AGENT_HASS_TOKEN_FILE: /run/secrets/hass_token
+      SCRIPT_AGENT_ADMIN_TOKEN_FILE: /run/secrets/admin_token
+      SCRIPT_AGENT_ADMIN_ORIGIN: ${SCRIPT_AGENT_ADMIN_ORIGIN:-}
+      SCRIPT_AGENT_PROVIDER_SECRETS_FILE: /run/secrets/provider_credentials
+      SCRIPT_AGENT_N_THREADS: ${SCRIPT_AGENT_N_THREADS:-3}
+      SCRIPT_AGENT_ALLOW_MODEL_DOWNLOAD: ${SCRIPT_AGENT_ALLOW_MODEL_DOWNLOAD:-false}
+      SCRIPT_AGENT_DIAGNOSTICS_MAX_EVENTS: ${SCRIPT_AGENT_DIAGNOSTICS_MAX_EVENTS:-128}
+      SCRIPT_AGENT_DIAGNOSTICS_TTL: ${SCRIPT_AGENT_DIAGNOSTICS_TTL:-900}
+    secrets:
+      - hass_token
+      - admin_token
+      - provider_credentials
+    volumes:
+      - script-agent-data:/data
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+secrets:
+  hass_token:
+    file: ${SCRIPT_AGENT_SECRETS_DIR:-./.deployment}/hass-token
+  admin_token:
+    file: ${SCRIPT_AGENT_SECRETS_DIR:-./.deployment}/admin-token
+  provider_credentials:
+    file: ${SCRIPT_AGENT_SECRETS_DIR:-./.deployment}/provider-credentials.json
+
+volumes:
+  script-agent-data:

@@ -1,0 +1,14 @@
+.git
+.mypy_cache
+.venv
+.local
+**/__pycache__
+*.py[cod]
+*.gguf
+local
+tests
+
+.deployment
+.env
+.env.*
+*.env

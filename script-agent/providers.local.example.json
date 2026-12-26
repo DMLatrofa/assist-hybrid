@@ -1,0 +1,6 @@
+{
+  "mode": "local",
+  "tools": {"kind": "gemma"},
+  "chat": {"kind": "none"},
+  "stt": {"primary": {"kind": "none"}}
+}

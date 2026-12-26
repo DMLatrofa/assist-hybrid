@@ -1,0 +1,2 @@
+# Optional CPU runtime for Parakeet. NumPy is pinned in requirements.txt.
+sherpa-onnx==2.0.4

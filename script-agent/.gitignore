@@ -1,0 +1,11 @@
+__pycache__/
+
+/local/
+/*.sh
+.python-version
+/.local/
+/.venv/
+
+.deployment/
+.env
+*.env

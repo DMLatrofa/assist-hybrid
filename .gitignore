@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+*.env
+.deployment/
+*.key
+*.pem
+*.wav
+*.gguf
+*.npy
+*.npz
+*.onnx
+*.zip
+*.db
+data/
+backups/

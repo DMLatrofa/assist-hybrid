@@ -1,0 +1,274 @@
+"""Local room preferences. A spoken shortcut never grants access to a device."""
+import copy
+from dataclasses import replace
+import re
+import unicodedata
+
+from action_validation import (DirectLight, _single_light_route, catalog_aliases,
+                               direct_light_request, uses_individual_light_routes, words)
+from alias_language import safe_alias
+from named_devices import (_MAIN_LIGHTS, _FLOOR_LAMP, _VERANDA_LIGHT, _STUDIO_LIGHT,
+                           _BLU_LIGHT, _main_light_request, locative_light_conflicts,
+                           locative_light_room)
+
+_OUTSIDE = "light.ingresso_esterno"
+# Veranda and floor lamp keep their own explicit commands, even when selected
+# as the primary lamp of their respective rooms.
+_SECONDARY = {_VERANDA_LIGHT, _FLOOR_LAMP}
+_DEFAULTS = {}
+_NAMED = {}
+for _alias, (_, _, _area, _target, _) in _MAIN_LIGHTS.items():
+    _NAMED.setdefault(_target, (_area, _alias))
+    if _target not in _SECONDARY:
+        _DEFAULTS.setdefault(_area, (_target, []))[1].append(_alias)
+_DEFAULTS["luce_fuori"] = (_OUTSIDE, ["fuori", "esterno"])
+_ARTICLES = {"il", "lo", "la", "gli", "le", "i"}
+_RESERVED = {"luce", "luci", "lampada", "lampade", "led", "sonoff", "relè", "relay", "valvola",
+             "riscaldamento", "termosifone", "ventola", "temperatura", "umidità", "gradi",
+             "clima", "condizionatore", "sensore", "timer", "spesa", "luminosità"}
+
+
+def _clean(value):
+    if not isinstance(value, str) or not safe_alias(value):
+        raise ValueError("Usa un nome senza comandi o negazioni.")
+    value = " ".join(unicodedata.normalize("NFC", value).casefold().split())
+    if (len(value) > 48 or not re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)*", value)
+            or value.split()[0] in _ARTICLES or set(value.split()) & _RESERVED):
+        raise ValueError("Usa solo parole, senza articolo iniziale, tipi di dispositivo o comandi.")
+    return value
+
+
+def _aliases(values):
+    if not isinstance(values, list) or not 1 <= len(values) <= 12:
+        raise ValueError("Scegli da uno a dodici nomi brevi per la stanza.")
+    result = [_clean(x) for x in values]
+    if len(set(result)) != len(result):
+        raise ValueError("Un nome breve è ripetuto.")
+    return result
+
+
+def _entries(state):
+    return getattr(getattr(state, "overrides", None), "room_lights", {}) or {}
+
+
+def reserved_shortcut_area(state, label):
+    """Find the area that owns a built-in or configured lamp shortcut."""
+    tokens = tuple(words(label))
+    room = locative_light_room(tokens)
+    if not room:
+        room = tokens[1:] if tokens and tokens[0] in _ARTICLES else tokens
+        if room and room[0] in {"luce", "luci", "lampada", "lampade", "lampadina", "lampadine", "led"}:
+            room = room[1:]
+        if room and room[0] in {"di", "del", "della", "dello", "in", "nel", "nella", "nello"}:
+            room = room[1:]
+    name = " ".join(room)
+    if uses_individual_light_routes(state):
+        if name in _MAIN_LIGHTS:
+            return _MAIN_LIGHTS[name][2]
+        if name in _DEFAULTS["luce_fuori"][1]:
+            return "luce_fuori"
+    return next((area for area, entry in _entries(state).items()
+                 if isinstance(entry, dict) and isinstance(entry.get("aliases"), list)
+                 and name in entry["aliases"]), None)
+
+
+def _check_name(state, area, name, catalog):
+    if name in _MAIN_LIGHTS:
+        _, _, original, lamp, _ = _MAIN_LIGHTS[name]
+        if area != original or lamp in _SECONDARY:
+            raise ValueError(f"«{name}» identifica già un’altra stanza o una lampada.")
+    if name in _DEFAULTS["luce_fuori"][1] and area != "luce_fuori":
+        raise ValueError("Nome riservato alla luce esterna.")
+    for key, entry in _entries(state).items():
+        if key != area and isinstance(entry, dict) and isinstance(entry.get("aliases"), list):
+            if name in entry["aliases"]:
+                raise ValueError(f"«{name}» è già usato da un’altra stanza.")
+    room = tuple(name.split())
+    if (set(catalog.get(room, ())) - {area} or any(catalog.get((a, *room)) for a in _ARTICLES)
+            or any(locative_light_room(label) == room for label in catalog)):
+        raise ValueError(f"«{name}» coincide con un altro nome in Home Assistant.")
+    # Never mask a qualified request such as "scrivania in studio". Keep
+    # approved compound room names (e.g. Studio Blu) as complete names.
+    if name not in _DEFAULTS.get(area, (None, []))[1]:
+        for start in range(len(room)):
+            for end in range(start + 1, len(room) + 1):
+                part = room[start:end]
+                if part == room:
+                    continue
+                label = " ".join(part)
+                if (set(catalog.get(part, ())) - {area} or label in _MAIN_LIGHTS
+                        or label in _DEFAULTS["luce_fuori"][1]
+                        or any(other != area and isinstance(entry, dict)
+                               and isinstance(entry.get("aliases"), list) and label in entry["aliases"]
+                               for other, entry in _entries(state).items())):
+                    raise ValueError(f"«{name}» contiene un nome già usato, «{label}».")
+
+
+def _route(state, area, target, verb, catalog, shortcut):
+    info = state.hass_info
+    if not isinstance(target, str) or area not in info.areas:
+        return None
+    entity = info.entities.get(target)
+    if not entity or entity.area_id != area or entity.entity_id != target or entity.domain != "light":
+        return None
+    if target in _NAMED:
+        pinned_area, key = _NAMED[target]
+        if area != pinned_area:
+            return None
+        _, route = _main_light_request(state, key.split(), "on" if verb == "accendi" else "off",
+                                       catalog, words)
+        return route if route and route.target == target else None
+    if target == _OUTSIDE:
+        if area != "luce_fuori":
+            return None
+        _, route = direct_light_request(state, f"{verb} luce fuori")
+    else:
+        # Only a new area with one light in the entire inventory can reuse
+        # the existing area script. Never offer individual group members.
+        if (area in _DEFAULTS or area == "generali" or entity.platform == "group"
+                or any(target in children for children in state.geometry.group_members.values())):
+            return None
+        name = tuple(words(info.areas[area].name))
+        if not name or catalog.get(name) != {area}:
+            return None
+        route = _single_light_route(state, name, {area}, 100 if verb == "accendi" else 0,
+                                    allow_area_name=True)
+    if not route or route.light != target or route.area != area:
+        return None
+    return replace(route, shortcut=shortcut)
+
+
+def match(state, text):
+    """Match complete room shortcuts and singular locative light requests."""
+    entries = _entries(state)
+    if not entries:
+        return False, None
+    normalized = " ".join(unicodedata.normalize("NFC", text).casefold().split())
+    parts = words(normalized)
+    if len(parts) < 2 or parts[0] not in ("accendi", "spegni"):
+        return False, None
+    verb = parts[0]
+    phrase = parts[1:]
+    location = locative_light_room(phrase)
+    name = " ".join(location or (phrase[1:] if phrase[0] in _ARTICLES else phrase))
+    hits = []
+    for area, entry in entries.items():
+        values = entry.get("aliases") if isinstance(entry, dict) else None
+        if name in _DEFAULTS.get(area, (None, []))[1] or isinstance(values, list) and name in values:
+            hits.append((area, entry))
+    if not hits:
+        return False, None
+    if len(hits) != 1 or not re.fullmatch(r"[\w ]+[.!]?", normalized):
+        return True, None
+    area, entry = hits[0]
+    try:
+        if not isinstance(entry, dict) or name not in _aliases(entry.get("aliases")):
+            return True, None
+        catalog = catalog_aliases(state)
+        _check_name(state, area, name, catalog)
+    except ValueError:
+        return True, None
+    route = _route(state, area, entry.get("target"), verb, catalog, name)
+    if route and location and locative_light_conflicts(phrase, catalog) - {entry["target"]}:
+        return True, None
+    return True, route
+
+
+def _options(state, area, catalog):
+    options = []
+    for key, entity in state.hass_info.entities.items():
+        if entity.area_id != area or entity.domain != "light":
+            continue
+        if _route(state, area, key, "accendi", catalog, ""):
+            label = {_STUDIO_LIGHT: "Scrivania", _BLU_LIGHT: "Lampadina Studio Blu"}.get(key, entity.name)
+            options.append({"id": key, "name": label})
+    return sorted(options, key=lambda x: (x["name"].casefold(), x["id"]))
+
+
+def view(state):
+    """Return admin-only choices filtered by the same checks as voice commands."""
+    rooms = []
+    catalog = catalog_aliases(state)
+    entries = _entries(state)
+    for area, room in state.hass_info.areas.items():
+        options = _options(state, area, catalog)
+        custom = area in entries
+        if not options and not custom and area not in _DEFAULTS:
+            continue
+        target, aliases = _DEFAULTS.get(area, (None, []))
+        reason = ""
+        if custom:
+            entry = entries[area]
+            try:
+                if not isinstance(entry, dict):
+                    raise ValueError("Configurazione non valida. Ripristina la stanza.")
+                target = entry.get("target")
+                if not isinstance(target, str):
+                    target = None
+                    raise ValueError("Configurazione non valida. Ripristina la stanza.")
+                aliases = _aliases(entry.get("aliases"))
+                for name in aliases:
+                    _check_name(state, area, name, catalog)
+            except ValueError as exc:
+                reason = str(exc)
+        elif not aliases:
+            try:
+                aliases = [_clean(room.name)]
+            except ValueError:
+                aliases = []
+        if target and target not in {opt["id"] for opt in options}:
+            reason = "La luce scelta non è più utilizzabile. Controlla il catalogo o cambia luce."
+        if not options:
+            reason = "Nessuna luce con un comando autorizzato per questa stanza."
+        rooms.append(dict(id=area, name=room.name, aliases=aliases, target=target, custom=custom,
+                          options=options, reason=reason))
+    return dict(revision=state.configuration_revision, rooms=sorted(rooms, key=lambda r: r["name"].casefold()))
+
+
+def candidate(state, preview):
+    result = copy.deepcopy(state.overrides)
+    area = preview["area"]
+    if preview["reset"]:
+        result.room_lights.pop(area, None)
+    else:
+        result.room_lights[area] = {"target": preview["target"], "aliases": list(preview["aliases"])}
+    return result
+
+
+def proposal(state, change):
+    """Rebuild the complete preview from the current catalog, including on confirmation."""
+    if not isinstance(change, dict):
+        raise ValueError("Modifica non valida.")
+    area = change.get("area")
+    room = next((r for r in view(state)["rooms"] if r["id"] == area), None)
+    if room is None:
+        raise ValueError("Stanza non disponibile.")
+    options = {o["id"]: o["name"] for o in room["options"]}
+    reset = change.get("reset") is True
+    if reset:
+        if not room["custom"]:
+            raise ValueError("Questa stanza usa già le impostazioni iniziali.")
+        target, names = _DEFAULTS.get(area, (None, []))
+    else:
+        target = change.get("target")
+        names = _aliases(change.get("aliases"))
+        if not isinstance(target, str) or target not in options:
+            raise ValueError("Scegli una luce autorizzata nella stessa stanza.")
+        catalog = catalog_aliases(state)
+        for name in names:
+            _check_name(state, area, name, catalog)
+    preview = dict(area=area, area_name=room["name"], reset=reset,
+                   target=target, target_name=options.get(target), aliases=names,
+                   previous_target=room["target"], previous_target_name=options.get(room["target"]),
+                   previous_aliases=room["aliases"],
+                   commands=[f"{verb} {name}" for name in names for verb in ("Accendi", "Spegni")]
+                   if target in options else [])
+    if not reset:
+        check = copy.copy(state)
+        check.overrides = candidate(state, preview)
+        from action_validation import validate_proposals
+        for command in preview["commands"]:
+            _, route = match(check, command)
+            if not route or validate_proposals(check, command, [route.proposal])[1]:
+                raise ValueError(f"Controlla «{command}». Non individua una sola azione autorizzata.")
+    return preview

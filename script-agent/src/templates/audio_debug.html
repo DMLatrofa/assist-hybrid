@@ -1,0 +1,337 @@
+<section class="card card-body" lang="it" id="voice-lab">
+  <h2>Debug vocale <span class="tag" id="voice-state">Verifica…</span></h2>
+  <p id="voice-mode" class="muted"></p>
+  <p>Conserva in memoria le ultime 100 richieste vocali ricevute da Hybrid, incluse le voci di altre
+    persone e i tentativi senza testo. Avvisa chi usa Assist prima di iniziare.</p>
+  <p class="muted">Dopo 24 ore, allo stop o al riavvio tutto viene cancellato. Il debug non invia
+    audio a servizi esterni. Le impostazioni del fallback restano invariate.</p>
+  <div class="voice-actions">
+    <button id="voice-trial" type="button" hidden>Prova senza azioni · 10 min</button>
+    <button id="voice-end" type="button" hidden>Termina prova e ripristina i comandi</button>
+    <button id="voice-start" class="secondary" type="button" hidden>Debug con comandi reali · 24 ore</button>
+    <button id="voice-stop" type="button" hidden>Disattiva e cancella tutto</button>
+    <button id="voice-refresh" class="secondary" type="button">Aggiorna</button>
+    <button id="voice-check" class="secondary" type="button" hidden>Verifica Vosk con silenzio sintetico</button>
+  </div>
+  <p id="voice-notice" class="warn" hidden></p>
+  <p role="status" id="voice-message"></p>
+  <div id="voice-review" hidden>
+    <p id="voice-score"></p>
+    <p id="voice-paired" hidden></p>
+    <div id="voice-breakdown" class="muted"></div>
+    <p class="muted">Valuta solo la tua voce. Ascolta e scrivi la frase esatta, anche se coincide con
+      la trascrizione. Il confronto ignora maiuscole e punteggiatura. Una trascrizione mancante
+      o discordante conta come frase persa. Le correzioni servono solo alla misurazione.</p>
+    <label for="voice-select">Richiesta da ascoltare</label>
+    <select id="voice-select"></select>
+    <label><input id="voice-boost" type="checkbox"> Amplifica solo l’ascolto (fino a 16×)</label>
+    <audio controls preload="none" id="voice-player" aria-label="Registrazione selezionata"></audio>
+    <p id="voice-heard"></p>
+    <p id="voice-shadow" hidden></p>
+    <p class="muted" id="voice-result"></p>
+    <form id="voice-form" autocomplete="off">
+      <label for="voice-reference">Cosa hai detto?</label>
+      <input id="voice-reference" type="text" maxlength="400" spellcheck="false"
+             placeholder="Es. Spegni studio">
+      <div class="voice-actions">
+        <button type="submit">Salva esempio</button>
+        <button id="voice-exact" type="button" class="secondary">Trascrizione corretta</button>
+        <button id="voice-delete" type="button" class="secondary">Elimina richiesta</button>
+      </div>
+    </form>
+    <h3>Confronto locale con Parakeet</h3>
+    <p class="muted">Confronta le registrazioni valutate da 0,25 a 15 secondi quando nessuno sta
+      usando Assist. Ogni prova usa lo stesso riconoscitore della casa. Nessun comando, invio
+      a servizi esterni o modifica delle impostazioni.</p>
+    <div class="voice-actions">
+      <button id="voice-compare" type="button">Prova questo esempio</button>
+      <button id="voice-compare-all" type="button" class="secondary">Confronta tutti</button>
+      <button id="voice-cancel" type="button" hidden>Interrompi confronto</button>
+    </div>
+    <p role="status" id="voice-progress"></p>
+    <div id="voice-comparison"></div>
+    <div id="voice-suggestions"></div>
+  </div>
+</section>
+<style>
+#voice-lab { margin-bottom:1rem }
+#voice-lab .voice-actions { display:flex; gap:.6rem; flex-wrap:wrap }
+#voice-lab [hidden] { display:none }
+#voice-lab select, #voice-reference, #voice-player { display:block; width:100%; margin:.5rem 0 1rem }
+#voice-lab select, #voice-reference { padding:.65rem; font:inherit; border:1px solid var(--border);
+  background:var(--surface-subtle); border-radius:6px; color:inherit }
+#voice-review { max-width:48rem; overflow-wrap:anywhere }
+#voice-comparison table { width:100%; font-variant-numeric:tabular-nums }
+#voice-comparison td, #voice-comparison th { padding:.5rem .3rem; text-align:left }
+#voice-comparison summary { cursor:pointer; padding:.4rem 0 }
+#voice-state.active { color:var(--danger); border-color:currentColor }
+</style>
+<script nonce="{{ admin_nonce }}">
+document.addEventListener("DOMContentLoaded", () => {
+  const el = key => document.getElementById("voice-" + key);
+  const api = {{ url_for('audio_debug')|tojson }};
+  const select = el("select"), player = el("player"), ref = el("reference");
+  const status = {ok:"Trascritta", disagreement:"Letture discordanti",
+                  no_speech:"Nessun testo", error:"Errore STT"};
+  const outcomes = {accepted:"Comando accettato", clarify:"Chiarimento richiesto",
+                    reply:"Risposta", error:"Errore", ignored:"Ignorata"};
+  let items = [], timer, countdown, busy = false;
+  const profiles = {raw:"Originale", gain:"Amplificazione", live:"Profilo attivo"};
+  const eligible = item => item && item.words && item.duration_ms >= 250 && item.duration_ms <= 15000;
+  let comparison = null;
+  function add(parent, tag, text) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+  function refreshComparisonButtons() {
+    el("compare").disabled = !!comparison || !eligible(items[select.selectedIndex]);
+    el("compare-all").disabled = !!comparison || !items.some(eligible);
+    el("cancel").hidden = !comparison;
+  }
+  function cancel() {
+    comparison?.abort();
+    comparison = null;
+    refreshComparisonButtons();
+  }
+  function report(rows) {
+    const root = el("comparison");
+    root.replaceChildren();
+    if (!rows.length) return;
+    const table = add(add(root, "div", ""), "table", "");
+    table.parentElement.className = "table-scroll";
+    const head = table.createTHead().insertRow();
+    for (const title of ["Profilo", "Esatte", "Errori parole", "Mediana"]) add(head, "th", title);
+    const body = table.createTBody();
+    for (const [key,label] of Object.entries(profiles)) {
+      const tr = body.insertRow(), runs = rows.map(r => r.profiles[key]);
+      const times = runs.map(t => t.ms).sort((a,b) => a-b), n = times.length;
+      const median = Math.round((times[Math.floor((n-1)/2)]+times[Math.floor(n/2)])/2);
+      const rate = 100*runs.reduce((a,t) => a+t.errors,0)/rows.reduce((a,r) => a+r.words,0);
+      for (const value of [label, runs.filter(t => !t.errors).length + "/" + n,
+                           rate.toLocaleString("it-IT", {maximumFractionDigits:1})+"%", median+" ms"])
+        add(tr, "td", value);
+    }
+    const worse = rows.filter(r => !r.profiles.raw.errors && r.profiles.live.errors);
+    add(root, "p", worse.length ? "Frasi prima esatte e ora errate · " + worse.length :
+      "Nessuna frase esatta con l’originale è stata persa dal profilo attivo.");
+    for (const row of rows) {
+      const detail = add(root, "details", "");
+      detail.open = rows.length === 1 || worse.includes(row);
+      add(detail, "summary", (worse.includes(row) ? "Da controllare · " : "") + row.reference);
+      for (const [key,label] of Object.entries(profiles)) {
+        const run = row.profiles[key];
+        add(detail, "p", [label, run.text || status[run.status] || "Nessun testo",
+                          run.ms+" ms", run.errors ? "Errori · "+run.errors : "Esatta"].join(" · "));
+      }
+    }
+  }
+  async function compare(samples) {
+    if (busy || comparison || !samples.length) return;
+    const task = new AbortController();
+    comparison = task;
+    refreshComparisonButtons();
+    report([]);
+    const rows = [];
+    try {
+      for (const item of samples) {
+        el("progress").textContent = "Prova " + (rows.length+1) + " di " + samples.length;
+        const response = await adminFetch(api, {method:"POST", signal:task.signal,
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"compare", id:item.id})});
+        if (!response.ok) throw new Error();
+        const row = await response.json();
+        if (task.signal.aborted) return;
+        if (row.reference !== item.reference) throw new Error();
+        rows.push(row);
+      }
+      report(rows);
+      el("progress").textContent = "Esempi confrontati · " + rows.length;
+    } catch {
+      if (!task.signal.aborted) el("progress").textContent =
+        "Confronto interrotto. Aggiorna gli esempi e verifica che Parakeet sia disponibile.";
+    } finally {
+      if (comparison === task) cancel();
+    }
+  }
+  el("compare").onclick = () => compare([items[select.selectedIndex]].filter(eligible));
+  el("compare-all").onclick = () => compare(items.filter(eligible));
+  el("cancel").onclick = () => { cancel(); el("progress").textContent = "Confronto interrotto."; };
+  function reset() {
+    cancel();
+    for (const key of ["progress", "comparison", "suggestions"]) el(key).replaceChildren();
+    items = [];
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+    select.replaceChildren();
+    ref.value = "";
+    for (const key of ["heard", "result", "score", "breakdown", "paired", "shadow"]) el(key).textContent = "";
+    el("review").hidden = true;
+  }
+  function show() {
+    const item = items[select.selectedIndex];
+    if (!item) return;
+    player.pause();
+    player.src = api + "/" + encodeURIComponent(item.id) + ".wav" +
+      (el("boost").checked ? "?listen=boost" : "");
+    el("heard").textContent = item.readings.length ? item.readings.join("  /  ") :
+      (item.transcript || status[item.status]);
+    const v = item.vosk;
+    el("shadow").hidden = !v;
+    if (v) {
+      const meaning = {candidate:"Comando breve plausibile", extra:"Possibili parole perse",
+        uncertain:"Lettura incerta", outside:"Fuori vocabolario", empty:"Nessun testo",
+        busy:"Confronto saltato, motore occupato", changed:"Catalogo cambiato",
+        unavailable:"Vocabolario non disponibile", error:"Confronto non disponibile",
+        pending:"In corso, premi Aggiorna per vedere il risultato"};
+      el("shadow").textContent = [item.provider === "vosk" ? "Vosk selezionato" :
+        item.provider === "vosk-conflict" ? "Letture in conflitto" : "Vosk in osservazione", v.text,
+        meaning[v.status], v.ms != null ? v.ms + " ms di elaborazione" : "",
+        v.elapsed_ms != null ? v.elapsed_ms + " ms totali" : "",
+        v.phrases ? v.phrases + " frasi in vocabolario" : "",
+        v.excluded ? v.excluded + " frasi escluse per parole sconosciute" : ""
+      ].filter(Boolean).join(" · ");
+    }
+    el("result").textContent = [item.provider, "Trascrizione " + item.latency_ms + " ms",
+      item.intent_ms != null ? "Gestione " + item.intent_ms + " ms" : "",
+      outcomes[item.outcome] || item.outcome, item.command].filter(Boolean).join(" · ");
+    el("exact").disabled = !item.transcript;
+    ref.value = item.reference;
+    refreshComparisonButtons();
+  }
+  async function update(data) {
+    if (busy) return;
+    cancel();
+    busy = true;
+    const selected = select.value;
+    const controls = document.querySelectorAll("#voice-lab button");
+    controls.forEach(button => button.disabled = true);
+    el("message").textContent = "";
+    try {
+      const response = await adminFetch(api, data ? {method:"POST",
+        headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)} : {cache:"no-store"});
+      if (!response.ok) throw new Error();
+      const state = await response.json();
+      clearTimeout(timer);
+      reset();
+      items = state.items;
+      el("mode").textContent = state.simple_enabled ?
+        "Vosk attivo per i comandi brevi. Durante la prova protetta resta in osservazione." :
+        state.observing ? "Vosk in osservazione." : "";
+      clearInterval(countdown);
+      el("trial").hidden = state.enabled;
+      el("end").hidden = !state.trial_seconds;
+      el("start").hidden = state.enabled;
+      el("check").hidden = state.enabled || !state.observing;
+      if (state.check) el("message").textContent = state.check.error ?
+        "Vosk non disponibile. Controlla il modello e il catalogo." :
+        "Vosk pronto · " + state.check.phrases + " frasi disponibili · " +
+        state.check.excluded + " escluse · Nessuna registrazione.";
+      el("stop").hidden = !state.enabled;
+      el("state").classList.toggle("active", state.enabled);
+      el("state").textContent = state.enabled ?
+        "Attivo · " + items.length + "/100 · restano " + Math.ceil(state.remaining/60) + " min" : "Spento";
+      if (state.enabled) {
+        timer = setTimeout(() => { reset(); update(); }, state.remaining * 1000);
+        if (!items.length) el("message").textContent = "Fai una richiesta vocale a Hybrid, poi premi Aggiorna.";
+      }
+      const notice = el("notice");
+      notice.hidden = state.trial_seconds == null;
+      if (state.trial_seconds === 0) {
+        el("state").textContent = "Solo consultazione · " + items.length + "/100";
+        notice.textContent = "Prova terminata. I comandi sono di nuovo reali. Raccolta sospesa.";
+        el("message").textContent = "";
+      } else if (state.trial_seconds) {
+        const deadline = Date.now() + state.trial_seconds * 1000;
+        const tick = () => {
+          const left = Math.max(0, Math.floor((deadline - Date.now())/1000));
+          el("state").textContent = "Prova · " + items.length + "/100";
+          notice.textContent = left > 0 ?
+            "Solo voce su Hybrid per altri " + Math.floor(left / 60) + " min e " + left % 60 +
+            " s. Assist può dire «Nessun testo». Alla scadenza tornano i comandi reali." :
+            "Tempo scaduto. I comandi tornano reali.";
+          if (!left) { clearInterval(countdown); setTimeout(() => update(), 1200); }
+        };
+        countdown = setInterval(tick, 1000);
+        tick();
+      }
+      el("review").hidden = !items.length;
+      if (state.suggestions?.length) {
+        const box = el("suggestions");
+        add(box, "h3", "Proposte per il dizionario");
+        add(box, "p", "Errori ripetuti con una sola correzione. Nessuna regola viene applicata automaticamente.");
+        for (const s of state.suggestions)
+          add(box, "p", "«"+s.heard+"» → «"+s.reference+"» · "+s.count+" esempi");
+      }
+      el("score").textContent = state.reviewed ?
+        state.exact + " frasi esatte su " + state.reviewed + " · Tasso di errore sulle parole " +
+        (100 * state.errors / state.words).toLocaleString("it-IT", {maximumFractionDigits:1}) + "%" : "Nessun esempio valutato";
+      const pair = state.vosk;
+      el("paired").hidden = !items.some(item => item.vosk);
+      el("paired").textContent = pair?.reviewed ?
+        "Sulle stesse " + pair.reviewed + " frasi annotate · Esatte con Hybrid " +
+        pair.primary_exact + " · Esatte con Vosk " + pair.exact +
+        " · Comandi brevi plausibili secondo Vosk " + pair.candidates :
+        "Vosk in osservazione. Annota gli esempi per misurare le due trascrizioni.";
+      for (const verb of ["accendi", "spegni"]) {
+        const group = items.filter(item => item.reference.toLowerCase().split(/\s+/)[0] === verb);
+        if (!group.length) continue;
+        const average = key => {
+          const values = group.map(item => item[key]).filter(Number.isFinite);
+          return values.length ? Math.round(values.reduce((a,b) => a+b, 0) / values.length) + " ms" : "—";
+        };
+        const row = document.createElement("p");
+        row.textContent = "«" + verb + "» · " + group.filter(item => item.errors === 0).length +
+          "/" + group.length + " esatte · Tempi medi di trascrizione " + average("latency_ms") +
+          " e gestione " + average("intent_ms");
+        el("breakdown").append(row);
+      }
+      for (const item of items) {
+        const date = new Date(item.time * 1000).toLocaleString("it-IT");
+        const label = [date, (item.duration_ms/1000).toFixed(1) + " s", status[item.status],
+          item.reference ? "✓" : ""].filter(Boolean).join(" · ");
+        select.add(new Option(label, item.id));
+      }
+      if (items.some(item => item.id === selected)) select.value = selected;
+      show();
+      if (data?.action === "annotate") el("message").textContent = "Valutazione aggiornata.";
+    } catch {
+      reset();
+      clearInterval(countdown);
+      el("notice").hidden = true;
+      el("trial").hidden = true;
+      el("state").textContent = "Stato non verificato";
+      el("start").hidden = true;
+      el("message").textContent = "Accesso amministrativo richiesto o sessione scaduta. Ricarica la pagina.";
+    } finally {
+      controls.forEach(button => button.disabled = false);
+      el("exact").disabled = !items[select.selectedIndex]?.transcript;
+      refreshComparisonButtons();
+      busy = false;
+    }
+  }
+  select.onchange = show;
+  el("boost").onchange = () => {
+    const unsaved = ref.value;
+    show();
+    ref.value = unsaved;
+  };
+  el("refresh").onclick = () => update();
+  el("check").onclick = () => update({action:"check-vosk"});
+  el("start").onclick = () => update({action:"start"});
+  el("trial").onclick = () => update({action:"trial"});
+  el("end").onclick = () => update({action:"end-trial"});
+  el("stop").onclick = () => update({action:"stop"});
+  el("delete").onclick = () => update({action:"delete", id:select.value});
+  el("exact").onclick = () => update({action:"annotate", id:select.value,
+                                      reference:items[select.selectedIndex].transcript});
+  el("form").onsubmit = event => {
+    event.preventDefault();
+    update({action:"annotate", id:select.value, reference:ref.value});
+  };
+  window.addEventListener("pagehide", reset);
+  window.addEventListener("pageshow", event => { if (event.persisted) update(); });
+  update();
+});
+</script>

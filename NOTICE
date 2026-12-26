@@ -1,0 +1,6 @@
+Assist Hybrid
+Based on Script Agent from OHF-Voice/apps, Apache License 2.0
+https://github.com/OHF-Voice/apps/tree/f7ca08e9b60206f15fbdd118608b01210b36e26d/script-agent
+Modified by the Assist Hybrid contributors. Changes include orchestration, Italian
+speech recognition, command validation, web UI, the HA bridge and deployment.
+Home Assistant and Wyoming are independent projects. No endorsement is implied.

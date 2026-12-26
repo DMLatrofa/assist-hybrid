@@ -1,0 +1,29 @@
+name: Docker CPU
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: script-agent
+          target: standalone
+          load: true
+          tags: assist-hybrid:ci
+          build-args: |
+            GGML_NATIVE=OFF
+            SCRIPT_AGENT_WITH_PARAKEET=true
+            SCRIPT_AGENT_UID=1001
+            SCRIPT_AGENT_GID=1001
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Check CPU runtime
+        run: |
+          docker run --rm --network none assist-hybrid:ci /usr/src/.venv/bin/python -c 'import app, llama_cpp, sherpa_onnx, vosk_worker'
