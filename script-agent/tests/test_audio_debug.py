@@ -215,7 +215,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         agent = ConversationCoordinator(state)
         for text, room in (("Spegnite l'omosifone studio.", "studio"),
                            ("Spegni il ternosifone dello studio.", "studio"),
-                           ("Speni il termosifone dello Studio Blu", "studio_blu"),
+                           ("Speni il termosifone dello Studio Hobby", "studio_hobby"),
                            ("Speni riscaldamento camera", "camera_da_letto")):
             first = await agent.handle(text, text, "it", dry_run=True)
             self.assertEqual(first.kind, "clarify")

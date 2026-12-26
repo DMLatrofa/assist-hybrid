@@ -4,14 +4,14 @@ import unicodedata
 from dataclasses import dataclass
 
 from models import COLOR_MODES_BRIGHTNESS
-from named_devices import (_CORRIDOR_GROUP, _CORRIDOR_MEMBERS, _FLOOR_LAMP, _BLU_LIGHT, _STUDIO_LIGHT,
+from named_devices import (_CORRIDOR_GROUP, _CORRIDOR_MEMBERS, _FLOOR_LAMP, _HOBBY_LIGHT, _STUDIO_LIGHT,
                            _hidden_wall_device, _main_light_request, _parameters)
 from tool_mapping import map_tool_call
 
 SCRIPT = "script_agent_intensita_luci"
-_NAMES = {_STUDIO_LIGHT: "studio", _BLU_LIGHT: "studio blu",
+_NAMES = {_STUDIO_LIGHT: "studio", _HOBBY_LIGHT: "studio hobby",
           _FLOOR_LAMP: "piantana", _CORRIDOR_GROUP: "corridoio"}
-_LABELS = {"studio": "luce dello Studio", "studio blu": "luce dello Studio Blu",
+_LABELS = {"studio": "luce dello Studio", "studio hobby": "luce dello Studio Hobby",
            "scrivania": "scrivania", "piantana": "piantana", "corridoio": "luce del corridoio"}
 _PERCENT = re.compile(r"%|\b(?:per ?cento|percent(?:age)?)\b")
 _LEVEL = re.compile(r"(?:^|,? )(?P<absolute>(?:al|allo|a) |all['’] ?)?"
@@ -26,7 +26,7 @@ _REFERENCE = re.compile(r"(?:(?:e|ora|adesso) )?(?:mettila|portala|abbassala|alz
                         r"(?:la |l['’] ?)?(?:luminosit[àa]|intensit[àa]))?")
 _LAMP = re.compile(r"(?:(?:la|il|lo) )?(?:(?:luce|lampada|lampadina) "
                    r"(?:(?:di|della|dello|del|in|nello|nel) )?)?"
-                   r"(?P<name>studio(?: blu)?|scrivania|piantana|corridoio)")
+                   r"(?P<name>studio(?: hobby)?|scrivania|piantana|corridoio)")
 _LEDS = re.compile(r"(?:(?:il |i )?led|(?:le )?luci) (?:(?:del|in|nel) )?corridoio")
 
 

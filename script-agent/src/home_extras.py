@@ -24,7 +24,7 @@ class SensorRoute:
 
 _ROOMS = (
     ("studio", "termometro_studio", "nello Studio", ("studio",)),
-    ("studio_blu", "termometro_blu", "nello Studio Blu", ("studio blu",)),
+    ("studio_hobby", "termometro_hobby", "nello Studio Hobby", ("studio hobby",)),
     ("soggiorno", "termometro_salone", "in soggiorno", ("soggiorno", "salone", "sala")),
     ("bagno", "termometro_bagno", "in bagno", ("bagno",)),
     ("camera_da_letto", "termostato_camera_da_letto", "in camera da letto",

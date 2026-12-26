@@ -99,7 +99,7 @@ def setup_verified_lights():
     labels = dict(state.tools[LIGHTS].name_map["target"])
     for target, label, room in (("light.camera_principale", "Luce camera da letto", "camera_da_letto"),
                                 ("light.bagno_principale", "Luce bagno", "bagno"),
-                                ("light.esempio_blu", "esempio_blu", "studio_blu")):
+                                ("light.esempio_hobby", "esempio_hobby", "studio_hobby")):
         labels[label] = [target]
         info.entities[target] = Entity(target, label, area_id=room)
         info.catalog_entities[target] = deepcopy(info.entities[target])
@@ -180,9 +180,9 @@ class VerifiedRoomTests(unittest.IsolatedAsyncioTestCase):
             (VERANDA, ("veranda", "la veranda")),
             ("light.luce_salone", ("piantana", "la piantana")),
             (DESK, ("studio", "lo studio", "la luce dello studio", "la luce nello studio", "la luce in studio")),
-            ("light.esempio_blu", ("studio Blu", "lo studio Blu", "la luce dello studio Blu",
-                            "la luce nello studio Blu", "studio Blue", "lo studio Blue",
-                            "la luce dello studio Blue", "la luce nello studio Blue")),
+            ("light.esempio_hobby", ("studio Hobby", "lo studio Hobby", "la luce dello studio Hobby",
+                            "la luce nello studio Hobby", "studio Obby", "lo studio Obby",
+                            "la luce dello studio Obby", "la luce nello studio Obby")),
         ):
             for name in phrases:
                 for verb, action in (("Accendi", "on"), ("Spegni", "off")):
@@ -208,25 +208,25 @@ class VerifiedRoomTests(unittest.IsolatedAsyncioTestCase):
             elif case == "ineligible":
                 desk.field_targets["target"] = []
             elif case == "conflict":
-                desk.name_map["target"]["scrivania"] = ["light.esempio_blu"]
+                desk.name_map["target"]["scrivania"] = ["light.esempio_hobby"]
             elif case == "relocated":
-                info.entities[DESK].area_id = "studio_blu"
+                info.entities[DESK].area_id = "studio_hobby"
             else:
-                desk.name_map["target"]["scrivania"].append("light.esempio_blu")
+                desk.name_map["target"]["scrivania"].append("light.esempio_hobby")
             state.set_home_info(info)
             with self.subTest(case=case):
                 phrase = "Accendi lo studio"
                 self.assertIsNone(LightFastPath().recognize(state, phrase, "it"))
                 for candidate in (("regola_luminosita", {"stanza": "Studio", "luminosita": 100}),
-                                  (LIGHTS, {"target": "esempio_blu", "action": "on"}),
+                                  (LIGHTS, {"target": "esempio_hobby", "action": "on"}),
                                   (desk.name, {"target": "scrivania", "action": "on"})):
                     self.assertTrue(validate_proposals(state, phrase, [candidate])[1])
 
     def test_short_names_do_not_accept_qualifiers_or_loose_matches(self):
         state = setup_verified_lights()
-        for text in ("Accendi studio Blue Maria", "Spegni la luce dello studio Blue al 20%",
+        for text in ("Accendi studio Obby Maria", "Spegni la luce dello studio Obby al 20%",
                      "Spegni camera degli ospiti", "Accendi la camera al 20%",
-                     "Accendi camera e bagno", "Non spegnere studio", "Spegni studio Blue?",
+                     "Accendi camera e bagno", "Non spegnere studio", "Spegni studio Obby?",
                      "Accendi lo studio?",
                      "Accendi il sonoff dello studio", "Accendi la luce studio", "Accendi la ventola della camera"):
             with self.subTest(text=text):

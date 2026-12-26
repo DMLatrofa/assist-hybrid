@@ -21,17 +21,17 @@ class AgreementTests(unittest.TestCase):
         self.assertEqual(agree([HELLO + "Lo studio.", IT + "lo studio"]), "Lo studio.")
         self.assertEqual(agree([HELLO + "accendi la luce in studio", IT + "accendi la luce in studio!"]),
                          "accendi la luce in studio")
-        for conflict in ("scena", "Ciao studio Blu", "21 gradi", "Non farlo", None):
+        for conflict in ("scena", "Ciao studio Hobby", "21 gradi", "Non farlo", None):
             self.assertIsNone(agree([conflict, IT + "accendi scrivania"]))
         for first, second in (("Ciao assistentemente, sì", IT + "sì"),
-                              (HELLO + "studio", "studio"), (HELLO + "Lo studio", IT + "Lo studio Blu"),
+                              (HELLO + "studio", "studio"), (HELLO + "Lo studio", IT + "Lo studio Hobby"),
                               (HELLO + "E a 21 gradi", IT + "E a 22 gradi"),
                               (HELLO + "Spegni?", IT + "Spegni")):
             self.assertIsNone(agree([first, second]))
 
     def test_never_outvote_a_conflicting_instruction(self):
         for other in ("Non accendere la luce in studio", "Spegni la luce in studio",
-                      "Accendi la luce in studio Blu", "Accendi la luce in studio?",
+                      "Accendi la luce in studio Hobby", "Accendi la luce in studio?",
                       "Accendi la luce in studio e in corridoio", "Off la luce in studio"):
             self.assertIsNone(agree([HELLO + "Accendi la luce in studio.", IT + other]))
             self.assertIsNone(agree(["Per favore, Accendi la luce in studio.",

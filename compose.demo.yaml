@@ -1,0 +1,29 @@
+name: assist-hybrid-demo
+services:
+  demo:
+    image: ${SCRIPT_AGENT_CPU_IMAGE:-assist-hybrid:cpu}
+    build:
+      context: script-agent
+      target: standalone
+      args:
+        GGML_NATIVE: "OFF"
+        SCRIPT_AGENT_WITH_PARAKEET: "true"
+    init: true
+    command: ["/usr/src/.venv/bin/python", "/usr/src/demo.py"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=64m,mode=1777,noexec,nosuid,nodev"]
+    volumes: [demo-data:/data]
+    ports:
+      - "127.0.0.1:${DEMO_WEB_PORT:-15006}:5000"
+      - "127.0.0.1:${DEMO_VOICE_PORT:-10506}:10500"
+    healthcheck:
+      interval: 3s
+      start_period: 10s
+      retries: 5
+networks:
+  default:
+    internal: true
+volumes:
+  demo-data:

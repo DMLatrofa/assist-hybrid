@@ -21,9 +21,9 @@ _WALL_ENTITIES = {
     "binary_sensor.luce_studio_opening", "update.luce_studio_firmware",
 }
 _STUDIO_TOOL = "assist_scrivania"
-_BLU_LIGHT = "light.esempio_blu"
-_BLU_ROOM = "studio blu"
-_BLU_VARIANT = ("studio", "blue")
+_HOBBY_LIGHT = "light.esempio_hobby"
+_HOBBY_ROOM = "studio hobby"
+_HOBBY_VARIANT = ("studio", "obby")
 _CORRIDOR_GROUP = "light.led_corridoio"
 # A short room command controls one named light or the verified corridor group.
 # The two multi-light areas also contain a floor lamp and a veranda light.
@@ -37,7 +37,7 @@ _MAIN_LIGHTS = {
     "veranda": ("la", "della", "cucina", _VERANDA_LIGHT, "luce veranda"),
     "piantana": ("la", "della", "soggiorno", _FLOOR_LAMP, "luce piantana"),
     "studio": ("lo", "dello", "studio", _STUDIO_LIGHT, "scrivania"),
-    _BLU_ROOM: ("lo", "dello", "studio_blu", _BLU_LIGHT, "esempio_blu"),
+    _HOBBY_ROOM: ("lo", "dello", "studio_hobby", _HOBBY_LIGHT, "esempio_hobby"),
     "corridoio": ("il", "del", "corridoio", _CORRIDOR_GROUP, "led corridoio"),
 }
 DEVICE_TOOL_TARGETS = {
@@ -48,7 +48,7 @@ DEVICE_TOOL_TARGETS = {
         _VERANDA_LIGHT,
         _FLOOR_LAMP,
         _CORRIDOR_GROUP,
-        _BLU_LIGHT,
+        _HOBBY_LIGHT,
         _BATH_LIGHT,
     }),
     "script_agent_ventola_bagno": frozenset({"switch.ventola_bagno"}),
@@ -208,9 +208,9 @@ def _safe_alias(state, target, ids):
 
 def _main_light_request(state, phrase, action, aliases, split_words):
     """Reserve only exact short forms, even when their lamp is no longer available."""
-    variant = tuple(phrase[-2:]) == _BLU_VARIANT
+    variant = tuple(phrase[-2:]) == _HOBBY_VARIANT
     if variant:
-        room, rule = _BLU_ROOM, _MAIN_LIGHTS[_BLU_ROOM]
+        room, rule = _HOBBY_ROOM, _MAIN_LIGHTS[_HOBBY_ROOM]
     else:
         room, rule = next(((name, rule) for name, rule in _MAIN_LIGHTS.items()
                            if phrase[-len(name.split()):] == name.split()), (None, None))
@@ -273,9 +273,9 @@ def _main_light_request(state, phrase, action, aliases, split_words):
         conflicts.update(locative_light_conflicts(canonical_phrase, aliases))
     if variant:
         # Keep catalog collisions for the spoken and canonical spellings.
-        conflicts.update(set(aliases.get(_BLU_VARIANT, ())) - {area})
+        conflicts.update(set(aliases.get(_HOBBY_VARIANT, ())) - {area})
         for form in forms - {room}:
-            conflicts.update(aliases.get((*form[:-2], *_BLU_VARIANT), ()))
+            conflicts.update(aliases.get((*form[:-2], *_HOBBY_VARIANT), ()))
         if locative:
             conflicts.update(locative_light_conflicts(phrase, aliases))
     if not _safe_alias(state, target, conflicts):

@@ -43,7 +43,7 @@ class RecognitionTests(unittest.TestCase):
     def test_exact_pinned_sensor_in_each_room(self):
         for phrase, target in (
             ("nello Studio", "termometro_studio"),
-            ("in Studio Blu", "termometro_blu"),
+            ("in Studio Hobby", "termometro_hobby"),
             ("del bagno", "termometro_bagno"),
             ("in sala", "termometro_salone"),
             ("nella camera da letto", "termostato_camera_da_letto"),

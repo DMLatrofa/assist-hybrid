@@ -105,22 +105,22 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
         runtime = SttRuntime(SttConfig(SttProfile(kind="wyoming"), SttProfile(kind="api")))
         self.state.stt_runtime = runtime
         runtime.correct = AsyncMock(side_effect=AssertionError("confirmation is local"))
-        for key, phrase in (("t1", "E ti lo studio Blu a ventidue gradi."), ("t2", "Sì.")):
+        for key, phrase in (("t1", "E ti lo studio Hobby a ventidue gradi."), ("t2", "Sì.")):
             runtime.vault.put(key, key, b"abcd", AudioFormat(), "a")
             result = await self.coordinator.handle("a", phrase, "it", audio_token=key, turn_id=key)
             if key == "t1":
                 self.assertEqual(result.kind, "clarify")
-                self.assertIn("studio blu", result.text.casefold())
+                self.assertIn("studio hobby", result.text.casefold())
                 self.assertFalse(result.calls)
                 self.state.hass.call_service.assert_not_called()
         self.assertEqual(result.kind, "accepted")
-        self.assertEqual(result.calls[0].variables, {"stanza": "studio_blu", "temperatura": 22})
+        self.assertEqual(result.calls[0].variables, {"stanza": "studio_hobby", "temperatura": 22})
         self.assertFalse((await self.coordinator.handle("a", "Sì", "it")).calls)
         self.state.hass.call_service.assert_awaited_once()
         self.assertFalse(runtime.vault.records)
 
     async def test_cancelled_prompt_cannot_leak_into_a_new_temperature_request(self):
-        await self.simulate("E ti lo studio Blu a 20 gradi")
+        await self.simulate("E ti lo studio Hobby a 20 gradi")
         self.assertEqual((await self.simulate("Annulla")).kind, "cancelled")
         self.assertFalse((await self.simulate("Sì.")).calls)
         fresh = await self.simulate("E ti lo studio a 22 gradi")
@@ -137,7 +137,7 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(answer.calls)
                 chat = "mic-" + first
                 await self.coordinator.handle(chat, first, "it", satellite=SatelliteInfo(area_id="studio"))
-                answer = await self.coordinator.handle(chat, last, "it", satellite=SatelliteInfo(area_id="studio_blu"))
+                answer = await self.coordinator.handle(chat, last, "it", satellite=SatelliteInfo(area_id="studio_hobby"))
                 self.assertFalse(answer.calls)
         self.state.hass.call_service.assert_not_called()
 
@@ -164,7 +164,7 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_temperature_suggestion_expires_on_conflict_topic_or_configuration_change(self):
         first = "E ti lo studio a 22 gradi"
-        for text in ("Annulla", "No", "Lo studio Blu", "Imposta 25 gradi", "Imposta 22 gradi?",
+        for text in ("Annulla", "No", "Lo studio Hobby", "Imposta 25 gradi", "Imposta 22 gradi?",
                      "Non impostare 22 gradi", "Imposta 22 per cento", "Imposta 22 gradi e spegni tutto",
                      "Grazie", "Imposta 22 gradi Fahrenheit"):
             with self.subTest(text=text):
@@ -179,9 +179,9 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
         self.state.hass.call_service.assert_not_called()
 
     async def test_no_confirmation_for_inexact_unsafe_or_ambiguous_fragments(self):
-        for text in ("E ti lo studio Blue a 22 gradi", "Non lo studio a 22 gradi",
+        for text in ("E ti lo studio Obby a 22 gradi", "Non lo studio a 22 gradi",
                      "E ti lo studio a 22 gradi?", "Lo studio a 36 gradi",
-                     "E ti lo studio e studio Blu a 22 gradi", "Lo studio a 22 o 23 gradi",
+                     "E ti lo studio e studio Hobby a 22 gradi", "Lo studio a 22 o 23 gradi",
                      "E ti lo studio a 22 gradi Fahrenheit"):
             self.assertFalse((await self.simulate(text, text)).calls)
             self.assertFalse((await self.simulate("Sì", text)).calls)
@@ -196,7 +196,7 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
             text = f"Imposta la temperatura dell{apostrophe}ufficio a 22 gradi"
             self.assert_temperature(await self.simulate(text, apostrophe), "studio", 22)
         self.assertEqual(self.model_inputs, [])
-        script.field_targets["stanza"] = ["studio_blu"]
+        script.field_targets["stanza"] = ["studio_hobby"]
         command = "Metti lo studio a 22 gradi"
         self.assertNotEqual((await self.simulate(command)).kind, "action")
         self.assertEqual(self.model_inputs, [command])
@@ -204,7 +204,7 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
     async def test_complete_commands_resolve_exact_room_without_gemma(self):
         for command, room, value in (
             ("Metti lo studio a 22 gradi", "studio", 22),
-            ("Imposta la temperatura dello Studio Blu a 22,5 °C.", "studio_blu", 22.5),
+            ("Imposta la temperatura dello Studio Hobby a 22,5 °C.", "studio_hobby", 22.5),
         ):
             with self.subTest(command=command):
                 self.assert_temperature(await self.simulate(command, room), room, value)
@@ -272,17 +272,17 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
         self.state.hass.call_service.assert_not_called()
 
     async def test_room_choice_keeps_degrees_and_respects_the_catalog(self):
-        command = "Metti lo studio Blue a 21 gradi."
+        command = "Metti lo studio Obby a 21 gradi."
         first = await self.simulate(command)
         self.assertEqual(first.source, "area-choice")
         self.assertFalse(first.calls)
-        self.assert_temperature(await self.simulate("La seconda"), "studio_blu", 21)
-        self.assert_temperature(await self.simulate("e a 22 gradi"), "studio_blu", 22)
+        self.assert_temperature(await self.simulate("La seconda"), "studio_hobby", 21)
+        self.assert_temperature(await self.simulate("e a 22 gradi"), "studio_hobby", 22)
         self.assertEqual(self.model_inputs, [])
         script = next(iter(self.state.tools.values()))
-        script.name_map["stanza"]["Studio Blue"] = ["studio_blu"]
-        self.assert_temperature(await self.simulate(command), "studio_blu", 21)
-        del script.name_map["stanza"]["Studio Blue"]
+        script.name_map["stanza"]["Studio Obby"] = ["studio_hobby"]
+        self.assert_temperature(await self.simulate(command), "studio_hobby", 21)
+        del script.name_map["stanza"]["Studio Obby"]
         script.field_targets["stanza"] = ["studio"]
         self.assertNotEqual((await self.simulate(command)).source, "area-choice")
 
@@ -292,7 +292,7 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
         self.state.stt_runtime = runtime
         runtime.correct = AsyncMock(return_value=(["Mettiamo 22 gradi", "Lo studio"], [100, 110]))
         for chat in ("text", "phone"):
-            for key, text in (("t1", "Mettiamo 22 gradi"), ("t2", "Lo studio Blue.")):
+            for key, text in (("t1", "Mettiamo 22 gradi"), ("t2", "Lo studio Obby.")):
                 token = None
                 if chat == "phone":
                     token = key
@@ -301,7 +301,7 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(plan.kind, "clarify")
                 self.assertFalse(plan.calls)
             self.assertEqual(plan.source, "area-choice")
-            self.assert_temperature(await self.simulate("La seconda stanza.", chat), "studio_blu", 22)
+            self.assert_temperature(await self.simulate("La seconda stanza.", chat), "studio_hobby", 22)
         runtime.correct.assert_awaited_once()
         self.assertFalse(runtime.vault.records)
         self.assertEqual(self.model_inputs, [])
@@ -311,7 +311,7 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
         runtime = SttRuntime(SttConfig(primary, SttProfile(kind="api")))
         self.state.stt_runtime = runtime
         runtime.correct = AsyncMock(return_value=(["Mettiamo 19 gradi", "Lo studio"], [100, 110]))
-        for key, text in (("t1", "Mettiamo 22 gradi"), ("t2", "Studio Blue")):
+        for key, text in (("t1", "Mettiamo 22 gradi"), ("t2", "Studio Obby")):
             runtime.vault.put(key, key, b"abcd", AudioFormat(), "a")
             plan = await self.coordinator.handle("a", text, "it", audio_token=key, turn_id=key, dry_run=True)
         self.assertIn("clarification-conflict", plan.issues)
@@ -322,15 +322,15 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
         primary = SttProfile(kind="wyoming")
         runtime = SttRuntime(SttConfig(primary, SttProfile(kind="api")))
         self.state.stt_runtime = runtime
-        command = "Metti lo studio Blue a 21 gradi"
+        command = "Metti lo studio Obby a 21 gradi"
         runtime.correct = AsyncMock(return_value=([command, "Lo studio"], [100, 110]))
-        for key, text in (("t1", command), ("t2", "Studio Blue")):
+        for key, text in (("t1", command), ("t2", "Studio Obby")):
             runtime.vault.put(key, key, b"abcd", AudioFormat(), "a")
             result = await self.coordinator.handle("a", text, "it", audio_token=key, turn_id=key, dry_run=True)
             self.assertEqual(result.kind, "clarify")
             self.assertFalse(result.calls)
         runtime.correct.assert_awaited_once()
-        self.assert_temperature(await self.simulate("La seconda"), "studio_blu", 21)
+        self.assert_temperature(await self.simulate("La seconda"), "studio_hobby", 21)
         self.assertFalse(runtime.vault.records)
 
     async def test_qualified_temperature_with_only_value_missing(self):
@@ -366,8 +366,8 @@ class TemperaturePlanningTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unsupported_phrasings_do_not_trigger_fast_action(self):
         for text in (
-            "Metti lo Studio Helen a 22 gradi",
-            "Metti lo studio e studio Blu a 22 gradi",
+            "Metti lo Studio Hobb a 22 gradi",
+            "Metti lo studio e studio Hobby a 22 gradi",
             "Metti lo studio a 22 gradi Fahrenheit",
             "Metti lo studio a 22 o 23 gradi",
             "Se esci metti lo studio a 22 gradi",

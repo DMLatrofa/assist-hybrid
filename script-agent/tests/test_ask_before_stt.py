@@ -79,7 +79,7 @@ class AskFirstTests(unittest.IsolatedAsyncioTestCase):
         for i, (pair, kind, expected) in enumerate((
             (("speni il termosifone dello studio", "spegni riscaldamento in studio"), "action", "off"),
             (("accendi termosifone in studio", "accendi il riscaldamento nello studio"), "action", "on"),
-            (("spegni termosifone in studio", "spegni termosifone in studio Blu"), "clarify", None),
+            (("spegni termosifone in studio", "spegni termosifone in studio Hobby"), "clarify", None),
             (("accendi termosifone in studio", "spegni termosifone in studio"), "clarify", None),
         )):
             with self.subTest(pair=pair):
@@ -93,7 +93,7 @@ class AskFirstTests(unittest.IsolatedAsyncioTestCase):
     async def test_different_rooms_actions_and_questions_still_need_clarification(self):
         self._studio_agent()
         for i, pair in enumerate((
-            ("speni studio", "spegni studio Blu"),
+            ("speni studio", "spegni studio Hobby"),
             ("speni cucina", "spegni veranda"),
             ("spegni studio", "accendi studio"),
             ("spegni studio", "non spegnere studio"),
@@ -251,7 +251,7 @@ class AskFirstTests(unittest.IsolatedAsyncioTestCase):
         for index, other in enumerate((
                 equivalent.replace("bianca", "bianca fredda"),
                 equivalent.replace("accendi", "spegni"),
-                equivalent.replace("in studio", "in studio Blu"))):
+                equivalent.replace("in studio", "in studio Hobby"))):
             sid = str(index)
             prompt = await self.say(disagree(original, other), sid + "a", sid, preview=True)
             self.assertNotIn("Confermi", prompt.text)

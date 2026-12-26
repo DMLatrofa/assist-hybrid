@@ -7,7 +7,7 @@ from conversation import ConversationCoordinator, _safe_reading
 from home_extras import LED_ENTITY, SHOPPING_ENTITY
 from hass_api import HomeAssistant
 from models import Area, Entity
-from test_light_levels import fixture, DESK, BLU
+from test_light_levels import fixture, DESK, HOBBY
 from test_named_devices import KITCHEN, SALONE
 from tool_mapping import MappedCall
 
@@ -29,10 +29,10 @@ class PhaseNine(unittest.IsolatedAsyncioTestCase):
         return await self.coord.handle("turns", text, "it", **kw)
 
     async def test_room_choices_return_only_the_explicit_bulb(self):
-        result = await self.say("Spegni la luce in studio, Blue.", dry_run=True)
+        result = await self.say("Spegni la luce in studio, Obby.", dry_run=True)
         self.assertIn("seconda stanza", result.text)
         result = await self.say("la seconda stanza", dry_run=True)
-        self.assertEqual(result.targets, (BLU,))
+        self.assertEqual(result.targets, (HOBBY,))
 
     async def test_readback_distinguishes_zero_from_minimum_brightness(self):
         call = MappedCall("lightlevel", {"luminosita": 0})

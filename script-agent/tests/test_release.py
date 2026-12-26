@@ -15,7 +15,7 @@ class ReleaseMetadataTests(unittest.TestCase):
     def setUp(self):
         self.project_dir = Path(__file__).parent.parent
         self.config = yaml.safe_load(
-            (self.project_dir / "config.yaml").read_text("utf-8")
+            (self.project_dir / "release.yaml").read_text("utf-8")
         )
 
     def test_config_identity_matches_runtime_identity(self):
@@ -26,7 +26,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertEqual(APP_VERSION, self.config["version"])
 
     def test_changelog_documents_the_current_version(self):
-        # The version is written in three places: config.yaml, const.py, and the
+        # The version is written in three places: release.yaml, const.py, and the
         # changelog's newest heading. The first two are checked above; this is
         # the copy that is easy to leave behind when the number changes.
         changelog = (self.project_dir / "CHANGELOG.md").read_text("utf-8")
@@ -42,10 +42,10 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertEqual(DEFAULT_MAX_TOKENS, self.config["options"]["max_tokens"])
 
     def test_release_uses_current_repository(self):
-        expected_url = "https://github.com/OHF-Voice/apps"
+        expected_url = "https://github.com/DMLatrofa/assist-hybrid"
         self.assertTrue(self.config["url"].startswith(expected_url))
 
-        for filename in ("README.md", "DOCS.md"):
+        for filename in ("../README.md",):
             contents = (self.project_dir / filename).read_text("utf-8")
             self.assertIn(expected_url, contents)
             self.assertNotIn("OHF-Voice/apps-experimental", contents)
@@ -53,26 +53,26 @@ class ReleaseMetadataTests(unittest.TestCase):
     def test_docker_stages_use_trixie(self):
         dockerfile = (self.project_dir / "Dockerfile").read_text("utf-8")
         from_lines = [
-            line.split() for line in dockerfile.splitlines() if line.startswith("FROM ghcr.io/")
+            line.split() for line in dockerfile.splitlines() if line.startswith("FROM debian:")
         ]
 
         self.assertEqual(2, len(from_lines))
         self.assertTrue(
             all(
-                stage[1] == "ghcr.io/home-assistant/base-debian:trixie"
+                stage[1] == "debian:trixie-slim"
                 for stage in from_lines
             )
         )
         self.assertIn("GGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod", dockerfile)
 
-    def test_gpu_dockerfile_enables_cuda_and_exposes_cli_environment(self):
-        dockerfile = (self.project_dir / "Dockerfile.gpu").read_text("utf-8")
+    def test_cpu_dockerfile_exposes_cli_environment(self):
+        dockerfile = (self.project_dir / "Dockerfile").read_text("utf-8")
         entrypoint = (self.project_dir / "docker-entrypoint").read_text("utf-8")
         image_sources = dockerfile + entrypoint
         app_source = (self.project_dir / "src" / "app.py").read_text("utf-8")
 
-        self.assertIn("-DGGML_CUDA=ON", dockerfile)
-        self.assertIn("NVIDIA_VISIBLE_DEVICES=all", dockerfile)
+        self.assertIn("SCRIPT_AGENT_WITH_PARAKEET", dockerfile)
+        self.assertIn("HEALTHCHECK", dockerfile)
         for variable in (
             "SCRIPT_AGENT_URI",
             "SCRIPT_AGENT_HTTP_HOST",
@@ -101,9 +101,9 @@ class ReleaseMetadataTests(unittest.TestCase):
                 variable,
             )
 
-    def test_python_environment_matches_app_name(self):
+    def test_python_runtime_is_supported(self):
         python_environment = (self.project_dir / ".python-version").read_text("utf-8")
-        self.assertEqual("script-agent", python_environment.strip())
+        self.assertEqual("3.13", python_environment.strip())
 
     def test_debug_arguments_redact_home_assistant_token(self):
         with patch("app._LOGGER") as logger:

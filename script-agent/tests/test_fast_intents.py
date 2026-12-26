@@ -61,13 +61,13 @@ class LightFastPathTests(unittest.TestCase):
 
     def test_names_and_locations_do_not_match_prefixes(self):
         self.assert_match("Accendi la luce in Studio!", "light.studio", "on")
-        self.assert_match("Spegni la luce di Studio Blu.", "light.blu", "off")
+        self.assert_match("Spegni la luce di Studio Hobby.", "light.hobby", "off")
 
     def test_ambiguous_partial_complex_conditional_and_foreign_commands_abstain(self):
         for text in (
-            "Accendi", "Accendi alluce di studio", "Accendi Studio Helen", "Accendi Studio?",
+            "Accendi", "Accendi alluce di studio", "Accendi Studio Hobb", "Accendi Studio?",
             "Non accendere Studio", "Accendi e spegni Studio", "Accendi Studio e poi spegni",
-            "Accendi studio e Studio Blu", "Se esco accendi Studio", "Accendi la lampada",
+            "Accendi studio e Studio Hobby", "Se esco accendi Studio", "Accendi la lampada",
             "Accendi lampada segreta", "Accendi corridoio", "Accendi Cucina", "Mettiamo 22 gradi",
             "Accendi Studio al 30%", "Accendi Studio per favore", "Come si accende la luce?",
         ):

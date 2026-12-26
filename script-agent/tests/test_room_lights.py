@@ -33,7 +33,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         for text, expected in (("la cucina", VERANDA), ("zona pranzo", VERANDA), ("la zona pranzo", VERANDA),
                                ("la luce in cucina", VERANDA), ("la luce nella zona pranzo", VERANDA),
                                ("luce cucina", KITCHEN), ("la luce veranda", VERANDA),
-                               ("il salone", SALONE), ("studio", "light.esempio_studio"), ("studio blu", "light.esempio_blu")):
+                               ("il salone", SALONE), ("studio", "light.esempio_studio"), ("studio hobby", "light.esempio_hobby")):
             for verb, action in (("Accendi", "on"), ("Spegni", "off")):
                 plan = await agent.handle("a", f"{verb} {text}.", "it", dry_run=True)
                 self.assertEqual(plan.kind, "action", (text, plan.issues))
@@ -54,7 +54,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
 
     def test_bad_labels_or_cross_room_targets_are_not_authorized(self):
         state = setup_verified_lights()
-        for label in ("studio", "studio Blu", "scrivania", "piantana", "riscaldamento",
+        for label in ("studio", "studio Hobby", "scrivania", "piantana", "riscaldamento",
                       "spegni camera", "la luce", "non", "led corridoio porta", "salone", "luce salone",
                       "scrivania in studio", "zona studio", "comodino camera", "piantana destra"):
             with self.subTest(label=label), self.assertRaises(ValueError):

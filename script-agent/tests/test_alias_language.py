@@ -9,8 +9,8 @@ class AliasLanguageTests(unittest.TestCase):
             ("quando dico luce a destra intendo luce X", ("luce a destra", "luce X")),
             ('Da ora in poi, QUANDO DICO "Luce a destra", INTENDO "Luce X".',
              ("Luce a destra", "Luce X")),
-            ("Quando dico: «Luce dell’entrata», intendo: “Lampada Nord  2”!",
-             ("Luce dell’entrata", "Lampada Nord 2")),
+            ("Quando dico: «Luce dell’entrata», intendo: “Lampada Hobby  2”!",
+             ("Luce dell’entrata", "Lampada Hobby 2")),
             ("quando dico 'Luce dell'ingresso',intendo 'Lampada Nòrd'",
              ("Luce dell'ingresso", "Lampada Nòrd")),
         )
@@ -88,7 +88,7 @@ class AliasLanguageTests(unittest.TestCase):
             with self.subTest(alias=alias):
                 self.assertFalse(safe_alias(alias))
                 self.assert_blocked(f'Quando dico "{alias}" intendo lampada')
-        for alias in ("Luce a destra", "LED 2", "Luce dell’ingresso", "Luce Nord-Est",
+        for alias in ("Luce a destra", "LED 2", "Luce dell’ingresso", "Luce Hobby-Est",
                       "Luce à", "Porta d’Ingresso"):
             with self.subTest(alias=alias):
                 self.assertTrue(safe_alias(alias))

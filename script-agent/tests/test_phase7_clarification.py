@@ -29,7 +29,7 @@ class ClarificationTests(unittest.IsolatedAsyncioTestCase):
 
         def recognize(text, language, history):
             self.model_inputs.append(text)
-            room = "Studio Blu" if "blu" in text.casefold() else "Studio"
+            room = "Studio Hobby" if "hobby" in text.casefold() else "Studio"
             return [("temperature", {"stanza": room, "temperatura": 22})], ""
 
         async def transcribe(profile, audio, fmt, language):
@@ -156,7 +156,7 @@ class ClarificationTests(unittest.IsolatedAsyncioTestCase):
         foreign = await self.turn("new", "foreign", "lo Studio")
         self.assertNotEqual(foreign.kind, "accepted")
         for session, room, expected in (("a", "lo Studio", "studio"),
-                                        ("b", "lo Studio Blu", "studio_blu")):
+                                        ("b", "lo Studio Hobby", "studio_hobby")):
             result = await self.turn(session, f"{session}-third", room, b"third---")
             self.assertEqual(result.kind, "accepted", result.issues)
             self.assertEqual(result.calls[0].variables, {"stanza": expected, "temperatura": 22})

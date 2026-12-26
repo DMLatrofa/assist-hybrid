@@ -26,7 +26,7 @@ class RoomLightsChatTests(unittest.TestCase):
             room("soggiorno", "Soggiorno", ["salone", "soggiorno"],
                  ("light.s", "Luce salone"), ("light.p", "Luce piantana")),
             room("studio", "Studio", ["studio"], ("light.sm", "Scrivania")),
-            room("studio_blu", "Studio Blu", ["studio blu"], ("light.sh", "ESEMPIO_BLU")),
+            room("studio_hobby", "Studio Hobby", ["studio hobby"], ("light.sh", "LampadaHobby")),
         ]
 
     def assertChange(self, request, area, target, aliases, pending=None):
@@ -53,8 +53,8 @@ class RoomLightsChatTests(unittest.TestCase):
                           "soggiorno", "light.p", ["salone", "soggiorno", "sala"])
         self.assertChange("Aggiungi sala a soggiorno",
                           "soggiorno", "light.s", ["salone", "soggiorno", "sala"])
-        self.assertChange("Aggiungi l’alias «stanza a nord» a soggiorno",
-                          "soggiorno", "light.s", ["salone", "soggiorno", "stanza a nord"])
+        self.assertChange("Aggiungi l’alias «stanza a hobby» a soggiorno",
+                          "soggiorno", "light.s", ["salone", "soggiorno", "stanza a hobby"])
         self.rooms[1]["aliases"].append("sala")
         self.assertChange("Rimuovi sala da soggiorno",
                           "soggiorno", "light.s", ["salone", "soggiorno"])
@@ -63,9 +63,9 @@ class RoomLightsChatTests(unittest.TestCase):
 
     def test_targeting_is_exact_and_respects_room_boundaries(self):
         self.assertChange("Per Studio usa Scrivania", "studio", "light.sm", ["studio"])
-        self.assertChange("Per Studio Blu usa ESEMPIO_BLU", "studio_blu", "light.sh", ["studio blu"])
+        self.assertChange("Per Studio Hobby usa LampadaHobby", "studio_hobby", "light.sh", ["studio hobby"])
         for request in (
-            "Per Studio usa ESEMPIO_BLU", "Per Studio Helen usa ESEMPIO_BLU", "Per Studio Blu usa Scrivania",
+            "Per Studio usa LampadaHobby", "Per Studio Hobb usa LampadaHobby", "Per Studio Hobby usa Scrivania",
             "Per cucina usa Luce salone", "Per cucina usa light.v",
             "Quando dico salone intendo Luce veranda", "Aggiungi cucina a soggiorno",
             "Rimuovi soggiorno da cucina",
@@ -82,7 +82,7 @@ class RoomLightsChatTests(unittest.TestCase):
         config = parse("Quali sono le luci principali?", self.rooms)
         self.assertEqual(set(config), {"message"})
         self.assertIn("Cucina usa Luce cucina", config["message"])
-        self.assertIn("Studio Blu usa ESEMPIO_BLU", config["message"])
+        self.assertIn("Studio Hobby usa LampadaHobby", config["message"])
         self.assertIn("«salone», «soggiorno»", config["message"])
         self.assertEqual(self.rooms, snapshot)
 
@@ -110,12 +110,12 @@ class RoomLightsChatTests(unittest.TestCase):
 
     def test_ambiguity_can_be_resolved_with_an_explicit_room(self):
         self.rooms[2]["options"].append({"id": "light.prova", "name": "Luce prova"})
-        self.rooms[3]["options"].append({"id": "light.prova_blu", "name": "Luce prova"})
+        self.rooms[3]["options"].append({"id": "light.prova_hobby", "name": "Luce prova"})
         first = parse("Quando dico lavoro intendo Luce prova", self.rooms)
         self.assertNotIn("change", first)
-        self.assertIn("«Studio», «Studio Blu»", first["message"])
-        self.assertChange("Per Studio Blu", "studio_blu", "light.prova_blu",
-                          ["studio blu", "lavoro"], first["pending"])
+        self.assertIn("«Studio», «Studio Hobby»", first["message"])
+        self.assertChange("Per Studio Hobby", "studio_hobby", "light.prova_hobby",
+                          ["studio hobby", "lavoro"], first["pending"])
 
     def test_room_name_can_also_be_another_rooms_light_name(self):
         self.rooms[1]["options"].append({"id": "light.studio", "name": "Studio"})

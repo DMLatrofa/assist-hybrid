@@ -27,3 +27,12 @@ jobs:
       - name: Check CPU runtime
         run: |
           docker run --rm --network none assist-hybrid:ci /usr/src/.venv/bin/python -c 'import app, llama_cpp, sherpa_onnx, vosk_worker'
+      - name: Run unit tests
+        run: |
+          docker run --rm --network none --user 1001:1001 -v "$PWD:/repo:ro" -w /repo/script-agent \
+            -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=src assist-hybrid:ci \
+            /usr/src/.venv/bin/python -m unittest discover -s tests
+      - name: Start, test, restart and restore a disposable service
+        env:
+          SCRIPT_AGENT_CPU_IMAGE: assist-hybrid:ci
+        run: ./check-compose

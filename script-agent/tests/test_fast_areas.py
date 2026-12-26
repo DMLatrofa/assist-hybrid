@@ -15,7 +15,7 @@ from tool_mapping import HomeGeometry
 def area_setup():
     areas = {
         "studio": Area("studio", "Studio"),
-        "studio_blu": Area("studio_blu", "Studio Blu"),
+        "studio_hobby": Area("studio_hobby", "Studio Hobby"),
         "corridoio": Area("corridoio", "Corridoio"),
     }
     script = Tool(
@@ -23,7 +23,7 @@ def area_setup():
         tool={"type": "function", "function": {"name": "regola_luminosita", "parameters": {
             "type": "object",
             "properties": {
-                "stanza": {"type": "string", "enum": ["Corridoio", "Studio", "Studio Blu"]},
+                "stanza": {"type": "string", "enum": ["Corridoio", "Studio", "Studio Hobby"]},
                 "luminosita": {"type": "number", "minimum": 0, "maximum": 100},
             },
             "required": ["stanza"],
@@ -57,11 +57,11 @@ class AreaClarificationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_percentage_after_long_chat_uses_explicit_room_without_model(self):
         for _ in range(11):
-            await self.simulate("Accendi la luce in studio Blu")
+            await self.simulate("Accendi la luce in studio Hobby")
         for text, room, value in (
             ("Imposta la luminosità dello studio al 30%", "studio", 30),
             ("Regola la luminosità del corridoio al 55 per cento.", "corridoio", 55),
-            ("Metti la luminosità in studio Blu al 70 %", "studio_blu", 70),
+            ("Metti la luminosità in studio Hobby al 70 %", "studio_hobby", 70),
         ):
             result = await self.simulate(text)
             self.assertEqual(result.kind, "action", result.issues)
@@ -71,12 +71,12 @@ class AreaClarificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.model, [])
 
     async def test_missing_h_is_a_choice_not_an_alias(self):
-        for answer, target in (("La prima", "studio"), ("La seconda.", "studio_blu"),
-                               ("La prima stanza.", "studio"), ("La seconda stanza", "studio_blu")):
-            question = await self.simulate("Spegni la luce in studio, Blue.", answer)
+        for answer, target in (("La prima", "studio"), ("La seconda.", "studio_hobby"),
+                               ("La prima stanza.", "studio"), ("La seconda stanza", "studio_hobby")):
+            question = await self.simulate("Spegni la luce in studio, Obby.", answer)
             self.assertEqual(question.kind, "clarify")
             self.assertFalse(question.calls)
-            self.assertIn("Studio Blu", question.text)
+            self.assertIn("Studio Hobby", question.text)
             result = await self.simulate(answer, answer)
             self.assertEqual(result.targets, (target,))
             self.assertEqual(result.calls[0].variables, {"stanza": target, "luminosita": 0})
@@ -84,8 +84,8 @@ class AreaClarificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.simulate("Accendi la luce in studio")).targets, ("studio",))
 
     async def test_room_choices_expire_and_do_not_accept_generic_confirmations(self):
-        command = "Accendi la luce in studio Blue"
-        for answer in ("Sì", "Studio", "Lo studio", "Studio Blu", "Studio Blue",
+        command = "Accendi la luce in studio Obby"
+        for answer in ("Sì", "Studio", "Lo studio", "Studio Hobby", "Studio Obby",
                        "Sì, la seconda", "La prima?", "No", "Annulla"):
             await self.simulate(command, answer)
             self.assertFalse((await self.simulate(answer, answer)).targets)
@@ -101,8 +101,8 @@ class AreaClarificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.simulate("la prima")).targets)
 
     async def test_no_room_suggestion_for_negated_or_compound_request(self):
-        for command in ("Non accendere la luce in studio Blue", "Accendi la luce in studio Blue?",
-                        "Accendi la luce in studio Blue e spegni in studio", "Accendi la luce in studio Bu"):
+        for command in ("Non accendere la luce in studio Obby", "Accendi la luce in studio Obby?",
+                        "Accendi la luce in studio Obby e spegni in studio", "Accendi la luce in studio Nor"):
             result = await self.simulate(command, command)
             self.assertFalse(result.targets)
             self.assertNotEqual(result.source, "area-choice")
@@ -118,7 +118,7 @@ class AreaClarificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.model)
 
     async def test_no_guess_for_close_room_cancellation_yes_or_new_chat(self):
-        for reply in ("La luce in studio Blu", "Sì", "Annulla", "Lo studio", "No"):
+        for reply in ("La luce in studio Hobby", "Sì", "Annulla", "Lo studio", "No"):
             await self.simulate("Accendi alluce di studio", reply)
             self.assertNotEqual((await self.simulate(reply, reply)).kind, "action")
         self.assertNotEqual((await self.simulate("La luce in studio", "new")).kind, "action")
@@ -134,7 +134,7 @@ class AreaClarificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("la luce in studio", prompt.text.lower())
         self.assertEqual((await self.simulate("La luce in studio")).targets, ("studio",))
         await self.simulate("Accendi alluce di studio")
-        conflict = await self.simulate("La luce in studio Blu")
+        conflict = await self.simulate("La luce in studio Hobby")
         self.assertIn("clarification-conflict", conflict.issues)
         self.assertEqual(conflict.calls, [])
         self.assertFalse(self.model)
@@ -157,7 +157,7 @@ class AreaLightFastPathTests(unittest.TestCase):
     def test_complete_commands_validate_as_one_call_for_the_exact_room(self):
         for text, room, name, brightness in (
             ("Accendi la luce in studio", "studio", "Studio", 100),
-            ("Spegni la luce in studio Blu", "studio_blu", "Studio Blu", 0),
+            ("Spegni la luce in studio Hobby", "studio_hobby", "Studio Hobby", 0),
             ("Accendi le luci del corridoio", "corridoio", "Corridoio", 100),
         ):
             with self.subTest(text=text):
@@ -185,7 +185,7 @@ class AreaLightFastPathTests(unittest.TestCase):
         for text in (
             "Imposta la luminosità dello studio al 101%", "Imposta la luminosità dello studio a -30%",
             "Imposta la luminosità dello studio al 30", "Imposta la luminosità dello studio a 22 gradi",
-            "Imposta la luminosità dello studio Blue al 30%", "Imposta la luminosità al 30%",
+            "Imposta la luminosità dello studio Obby al 30%", "Imposta la luminosità al 30%",
             "Imposta la luminosità dello studio al 30%?", "Non impostare la luminosità dello studio al 30%",
             "Imposta la luminosità dello studio e corridoio al 30%", "Imposta la luminosità al 20 o 30%",
         ):

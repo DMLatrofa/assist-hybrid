@@ -19,7 +19,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.report = dict(status="candidate", confidence=1., text=self.command, ms=111)
         self.vosk = AsyncMock(side_effect=lambda audio: self.report.copy())
         self.vosk.commands = ["accendi studio", self.command, "spegni termosifone studio",
-                              "spegni studio blu", "spegni cucina", "accendi cucina"]
+                              "spegni studio hobby", "spegni cucina", "accendi cucina"]
         self.engine = SimpleNamespace(try_decode=AsyncMock(return_value="Spendi studio."))
         self.provider = AsyncMock(return_value="Testo libero")
         self.runtime = SttRuntime(SttConfig(SttProfile("wyoming")), provider=self.provider,
@@ -62,7 +62,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.state.hass.call_service.assert_not_called()
 
     async def test_each_contradiction_blocks_before_any_planning(self):
-        for other in ("Accendi studio", "Spegni studio Blu", "Spegni cucina", "Spegni studio?",
+        for other in ("Accendi studio", "Spegni studio Hobby", "Spegni cucina", "Spegni studio?",
                       "Non spegnere lo studio", "Spegni studio tra dieci minuti",
                       "Spegni studio e cucina", "Spegni termosifone studio",
                       Disagreement(("spegni studio", "accendi studio"))):
@@ -82,56 +82,56 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.plan(await self.hear())).kind, "clarify")
 
     async def test_qualified_room_is_never_shortened(self):
-        self.report.update(text="spegni studio blu")
+        self.report.update(text="spegni studio hobby")
         self.engine.try_decode.return_value = "Spegni studio"
         self.assertEqual((await self.plan(await self.hear())).kind, "clarify")
-        self.engine.try_decode.return_value = "Spegni studio Blue"
-        self.assertEqual((await self.plan(await self.hear())).targets, ("light.esempio_blu",))
+        self.engine.try_decode.return_value = "Spegni studio Obby"
+        self.assertEqual((await self.plan(await self.hear())).targets, ("light.esempio_hobby",))
 
-    async def test_pauses_only_for_complete_studio_blu_commands(self):
-        self.vosk.commands.append("accendi studio blu")
+    async def test_pauses_only_for_complete_studio_hobby_commands(self):
+        self.vosk.commands.append("accendi studio hobby")
         for verb, action, views in (
-                ("accendi", "on", ("", "Accendi studio, Blue.")),
-                ("spegni", "off", ("Spegni studio Blue.", "Spegni, studio, Blue.")),
-                ("spegni", "off", ("Spegni, studio Blu.", ""))):
-            self.report["text"] = verb + " studio blu"
+                ("accendi", "on", ("", "Accendi studio, Obby.")),
+                ("spegni", "off", ("Spegni studio Obby.", "Spegni, studio, Obby.")),
+                ("spegni", "off", ("Spegni, studio Hobby.", ""))):
+            self.report["text"] = verb + " studio hobby"
             self.engine.try_decode.return_value = Disagreement(views)
             plan = await self.plan(await self.hear())
-            self.assertEqual(plan.targets, ("light.esempio_blu",))
+            self.assertEqual(plan.targets, ("light.esempio_hobby",))
             self.assertEqual(plan.calls[0].variables["action"], action)
         self.state.hass.call_service.assert_not_called()
 
-    async def test_in_studio_blue_with_and_without_asr_pause(self):
-        self.vosk.commands.append("accendi studio blu")
+    async def test_in_studio_obby_with_and_without_asr_pause(self):
+        self.vosk.commands.append("accendi studio hobby")
         for verb, action, reading in (
-                ("spegni", "off", Disagreement(("Spegni studio Blue.", "Spegni in studio, Blue."))),
-                ("spegni", "off", "Spegni in studio Blue"),
-                ("spegni", "off", "Spegni in studio, Blu."),
-                ("accendi", "on", "Accendi, in studio, Blue.")):
+                ("spegni", "off", Disagreement(("Spegni studio Obby.", "Spegni in studio, Obby."))),
+                ("spegni", "off", "Spegni in studio Obby"),
+                ("spegni", "off", "Spegni in studio, Hobby."),
+                ("accendi", "on", "Accendi, in studio, Obby.")):
             with self.subTest(reading=reading):
-                self.report["text"] = verb + " studio blu"
+                self.report["text"] = verb + " studio hobby"
                 self.engine.try_decode.return_value = reading
                 plan = await self.plan(await self.hear())
                 self.assertEqual(plan.kind, "action")
                 self.assertEqual(plan.stt["primary"], "vosk")
                 self.assertEqual([c.variables for c in plan.calls],
-                                 [{"target": "light.esempio_blu", "action": action}])
+                                 [{"target": "light.esempio_hobby", "action": action}])
         self.state.hass.call_service.assert_not_called()
 
     async def test_pause_must_not_hide_a_different_room_or_instruction(self):
         for command, reading in (
-                ("spegni studio", "Spegni in studio, Blue."),
-                ("spegni studio blu", "Spegni in studio, Blue e cucina."),
-                ("spegni studio blu", "Spegni in studio, Blue?"),
-                ("spegni studio blu", "Non spegnere in studio, Blue."),
-                ("spegni studio blu", "Accendi in studio, Blue."),
-                ("spegni studio blu", Disagreement(("Spegni in studio, Blue.", "Spegni studio."))),
-                ("spegni studio", "Spegni studio, Blue."),
-                ("spegni studio blu", "Spegni studio, Blue e cucina."),
-                ("spegni studio blu", "Accendi, studio Blue."),
-                ("spegni studio blu", "Spegni, studio, Blue?"),
-                ("spegni studio blu", "Non spegnere, studio Blue."),
-                ("spegni studio blu", "Spegni, studio Bu."),
+                ("spegni studio", "Spegni in studio, Obby."),
+                ("spegni studio hobby", "Spegni in studio, Obby e cucina."),
+                ("spegni studio hobby", "Spegni in studio, Obby?"),
+                ("spegni studio hobby", "Non spegnere in studio, Obby."),
+                ("spegni studio hobby", "Accendi in studio, Obby."),
+                ("spegni studio hobby", Disagreement(("Spegni in studio, Obby.", "Spegni studio."))),
+                ("spegni studio", "Spegni studio, Obby."),
+                ("spegni studio hobby", "Spegni studio, Obby e cucina."),
+                ("spegni studio hobby", "Accendi, studio Obby."),
+                ("spegni studio hobby", "Spegni, studio, Obby?"),
+                ("spegni studio hobby", "Non spegnere, studio Obby."),
+                ("spegni studio hobby", "Spegni, studio Obi."),
                 ("spegni cucina", "Spegni, cucina.")):
             self.report["text"] = command
             self.engine.try_decode.return_value = reading
@@ -150,7 +150,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.state.hass.call_service.assert_not_called()
 
     async def test_supplemental_view_cannot_rely_on_fuzzy_or_contradictory_evidence(self):
-        for reading in ("Spendi studio.", "Spegni lo studio.", "Spegni studio Blu.",
+        for reading in ("Spendi studio.", "Spegni lo studio.", "Spegni studio Hobby.",
                         "Accendi studio.", "Non spegnere studio.", "Spegni studio?", ""):
             self.engine.try_decode.side_effect = ["", Disagreement(("", reading))]
             self.assertEqual(await self.hear(), "[Audio poco chiaro]")
@@ -256,10 +256,10 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.plan(await self.hear())).kind, "clarify")
 
     async def test_candidate_with_unspoken_clause_or_other_room_is_rejected(self):
-        for reading in ("Accendi studio nera.", "Accendi studio Blu fra cinque minuti"):
+        for reading in ("Accendi studio nera.", "Accendi studio Hobby fra cinque minuti"):
             self.engine.try_decode.return_value = reading
-            self.report["text"] = "accendi studio blu"
-            self.vosk.commands.append("accendi studio blu")
+            self.report["text"] = "accendi studio hobby"
+            self.vosk.commands.append("accendi studio hobby")
             self.assertEqual((await self.plan(await self.hear())).kind, "clarify")
 
     async def test_live_worker_stays_warm_but_has_no_samples(self):
@@ -278,7 +278,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
     async def test_preserve_complete_free_command_if_name_has_article_and_room(self):
         self.engine.try_decode.return_value = "Spegni la luce dello studio."
         self.assertEqual(await self.hear(), "Spegni la luce dello studio.")
-        self.engine.try_decode.return_value = "Spegni la luce dello studio Blu."
+        self.engine.try_decode.return_value = "Spegni la luce dello studio Hobby."
         self.assertEqual(await self.hear(), "[Audio poco chiaro]")
 
     async def test_conflict_detected_when_wyoming_adds_article(self):

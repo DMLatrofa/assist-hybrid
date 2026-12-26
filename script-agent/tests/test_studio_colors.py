@@ -146,7 +146,7 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
             s.hass.call_service.assert_not_awaited()
 
     async def test_target_conflict_ambiguity_and_tool_model_are_blocked(self):
-        for text in ("Luce studio Blu magenta", "Accendi la luce studio blu o rossa",
+        for text in ("Luce studio Hobby magenta", "Accendi la luce studio blu o rossa",
                      "Accendi scrivania al tramonto", "Luce studio accesa al tramonto",
                      "Luce studio rosso caldo freddo", "Luce studio rosso chiaro scuro",
                      "Luce studio rosso con una punta", "Luce studio rosso più",
@@ -185,9 +185,9 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
         white = await coord.handle("retry", "Luce studio bianca", "it", dry_run=True)
         self.assertEqual(white.calls[0].tool_id, WHITE)
         self.assertEqual(white.calls[0].variables, {"target": DESK, "kelvin": 2700})
-        blu = await coord.handle("retry", "Accendi studio Blu", "it", dry_run=True)
-        self.assertEqual(blu.targets, ("light.esempio_blu",))
-        self.assertNotEqual(blu.calls[0].tool_id, SCRIPT)
+        hobby = await coord.handle("retry", "Accendi studio Hobby", "it", dry_run=True)
+        self.assertEqual(hobby.targets, ("light.esempio_hobby",))
+        self.assertNotEqual(hobby.calls[0].tool_id, SCRIPT)
         state.hass.call_service.assert_not_called()
 
     async def test_no_model_or_duplicate_dispatch_in_api_profile(self):
@@ -206,7 +206,7 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
 
     def test_denies_unsafe_requests_and_substitutions(self):
         state = fixture()
-        for text in ("Non mettere luce studio magenta", "Luce studio Blu magenta",
+        for text in ("Non mettere luce studio magenta", "Luce studio Hobby magenta",
                      "Luce studio magenta e blu", "Spegni luce studio magenta", "Luce studio magenta?",
                      "Luce studio magenta 80%", "Luce studio bianca", "Luce studio",
                      "Luce magenta", "scrivania", "magenta", "Accendi scrivania",
@@ -216,7 +216,7 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
                       [(SCRIPT, {**MAGENTA[1], "tonalita": 240})],
                       [(SCRIPT, {**MAGENTA[1], "tonalita": 300.0})],
                       [(SCRIPT, {**MAGENTA[1], "brightness": 255})],
-                      [(SCRIPT, {**MAGENTA[1], "target": "esempio_blu"})],
+                      [(SCRIPT, {**MAGENTA[1], "target": "esempio_hobby"})],
                       [(WHITE, {"target": "scrivania", "kelvin": 2700})],
                       [("assist_scrivania", {"target": "scrivania", "action": "on"})]):
             self.assertTrue(validate_proposals(state, PHRASE, wrong)[1])
@@ -245,13 +245,13 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
             elif fault == "unexposed":
                 del info.entities[DESK]
             elif fault == "moved":
-                lamp.area_id = "studio_blu"
+                lamp.area_id = "studio_hobby"
             elif fault == "alias":
                 s.overrides.names.by_kind["entity"][DESK] = ["altro"]
             elif fault == "other":
-                tool.field_targets["target"].append("light.esempio_blu")
+                tool.field_targets["target"].append("light.esempio_hobby")
             elif fault == "unmapped":
-                tool.name_map["target"]["scrivania"] = ["light.esempio_blu"]
+                tool.name_map["target"]["scrivania"] = ["light.esempio_hobby"]
             plan = await ConversationCoordinator(s).handle("bad", PHRASE, "it")
             self.assertNotIn(plan.kind, ("accepted", "action"), fault)
             s.hass.call_service.assert_not_called()

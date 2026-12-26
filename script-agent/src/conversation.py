@@ -731,6 +731,34 @@ class ConversationCoordinator:
 
     async def _plan(self, session: Session, text: str, language: str, satellite=None) -> Plan:
         text = text.strip()
+        english = (language or "").lower().replace("_", "-").split("-")[0] == "en"
+        if english and not session.pending:
+            if re.fullmatch(r"(?:what time is it|what's the time|what day is it|what's the date)[?]?", text, re.I):
+                try:
+                    stamp = await self.state.hass.get_local_time()
+                except Exception:
+                    return Plan("reply", "The Home Assistant clock is unavailable.", issues=["clock-unavailable"])
+                pattern = "%H:%M" if "time" in text.lower() else "%A, %B %d, %Y"
+                return Plan("reply", stamp.strftime(pattern), source="clock")
+            light = re.fullmatch(r"(?:turn|switch) (on|off) (?:the )?([a-z]+(?: [a-z]+)*?)(?: light)?[.!]?",
+                                 text.casefold())
+            if light:
+                action, room = light.groups()
+                catalog = self._catalog()
+                command = ("accendi " if action == "on" else "spegni ") + room
+                configured, route = room_lights.match(catalog, command)
+                if configured:
+                    if not route or not room.isalpha():
+                        return Plan("clarify", "Which room did you mean?", issues=["ambiguous-target"])
+                    match = self.light_path.recognize(catalog, command, "it")
+                    if not match or match.target != route.target:
+                        return Plan("clarify", "Which light did you mean?", issues=["ambiguous-target"])
+                    plan = self._validate(catalog, command, [match.proposal], satellite, language, (), match)
+                    if plan.kind == "action":
+                        plan.text = f"Preview — turn {action} the {room} light."
+                    else:
+                        plan.text = "Please specify the light and action."
+                    return plan
         if _CANCEL.fullmatch(text) or is_cancel(text, language):
             return Plan("cancelled", "Va bene, annullato.")
         if not session.pending and batch.YES.fullmatch(text):
@@ -1358,7 +1386,7 @@ class ConversationCoordinator:
                     command = light[1] + " " + text.strip()
                     label = re.sub(r"^(?:il|lo|la|in)\s+", "", text.strip().casefold()).rstrip(".!")
                     configured, route = room_lights.match(catalog, command)
-                    if configured or label in _MAIN_LIGHTS or label == "studio blue":
+                    if configured or label in _MAIN_LIGHTS or label == "studio obby":
                         match = self.light_path.recognize(catalog, command, language)
                         if not match or not match.target.startswith("light.") or (configured and not route):
                             room_plan = _clarification_conflict()
@@ -1574,7 +1602,8 @@ class ConversationCoordinator:
                             lock.release()
                     else:
                         plan.kind = "accepted"
-                        plan.text = "Comando accettato."
+                        plan.text = ("Command accepted." if (language or "").lower().startswith("en")
+                                     else "Comando accettato.")
                         if (plan.source != "batch-run" and isinstance(receipt, ServiceReceipt)
                                 and receipt.heating_enabled is not None):
                             if call.tool_id == heating.SETPOINT:

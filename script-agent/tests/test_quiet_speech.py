@@ -92,7 +92,7 @@ class CorrectionTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(answer.calls)
 
     async def test_no_proposal_for_conflicting_or_unrelated_hypotheses(self):
-        for other in ("Accendite il musicone studio", "Spegnite il musicone studio Blu",
+        for other in ("Accendite il musicone studio", "Spegnite il musicone studio Hobby",
                       "Non spegnere il termosifone in studio", "Spegni la luce dello studio",
                       "Spendi studio", "Spegni la musica", "sì", "Spegni il riscaldamento"):
             pair = (self.pair.readings[0], other)
@@ -115,7 +115,7 @@ class CorrectionTests(unittest.IsolatedAsyncioTestCase):
         coord = ConversationCoordinator(state)
         for i, (text, target) in enumerate((("Spegni in cucina.", "light.cucina_principale"),
                                              ("Spegni in studio", "light.esempio_studio"),
-                                             ("Spegni in studio Blu", "light.esempio_blu"))):
+                                             ("Spegni in studio Hobby", "light.esempio_hobby"))):
             plan = await coord.handle(str(i), text, "it", dry_run=True)
             self.assertEqual(plan.targets, (target,))
             self.assertEqual(plan.calls[0].variables["action"], "off")

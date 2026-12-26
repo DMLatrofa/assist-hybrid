@@ -28,8 +28,8 @@ def short_form(text):
 def _supports(command, reading, commands):
     """Only whole phrases. Extra numbers, negations, clauses or qualifiers must survive."""
     reading = _normalized(reading)
-    if command in ("accendi studio blu", "spegni studio blu") and re.fullmatch(
-            r"(?:accendi|spegni),? (?:in )?studio,? blue?", reading):
+    if command in ("accendi studio hobby", "spegni studio hobby") and re.fullmatch(
+            r"(?:accendi|spegni),? (?:in )?studio,? h?obby", reading):
         reading = reading.replace(",", "")
     if reading == command:
         return True
@@ -41,11 +41,11 @@ def _supports(command, reading, commands):
     if not command.startswith(verb + " "):
         return False
     rest = re.sub(r"^(?:il |lo |la |in )", "", rest)
-    if rest == "studio blue" or (rest == "studio bu" and verb+" "+rest not in commands):
-        rest = "studio blu"
+    if rest == "studio obby" or (rest == "studio obi" and verb+" "+rest not in commands):
+        rest = "studio hobby"
     if command == verb + " " + rest:
         return True
-    if command == verb + " studio blue" and rest == "studio blu":
+    if command == verb + " studio obby" and rest == "studio hobby":
         return True
     # Known Italian ASR errors can corroborate an explicit radiator command,
     # never supply a missing room or turn a light into a heating request.
@@ -89,7 +89,7 @@ def select_command(report, free, commands, *, supplemental=False):
 
 def vocabulary(state):
     """Match complete shortcuts against the current local routing tables."""
-    lights = set(_MAIN_LIGHTS) | {"fuori", "esterno", "studio blue"}
+    lights = set(_MAIN_LIGHTS) | {"fuori", "esterno", "studio obby"}
     for entry in getattr(getattr(state, "overrides", None), "room_lights", {}).values():
         lights.update(entry.get("aliases", []))
     for tool in state.tools.values():

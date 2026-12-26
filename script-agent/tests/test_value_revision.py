@@ -29,7 +29,7 @@ class ValueRevisionTests(unittest.IsolatedAsyncioTestCase):
             self.model_histories.append(history)
             lower = text.casefold()
             if "studio" in lower:
-                room = "Studio Blu" if "studio blu" in lower else "Studio"
+                room = "Studio Hobby" if "studio hobby" in lower else "Studio"
                 for value in (21, 22):
                     if f"{value} gradi" in lower:
                         return [("temperature", {"stanza": room, "temperatura": value})], ""
@@ -68,12 +68,12 @@ class ValueRevisionTests(unittest.IsolatedAsyncioTestCase):
     async def test_interleaved_studios_and_spoken_decimal_values(self):
         await self.set_study("a")
         await self.turn("Mettiamo a 22 gradi", "b")
-        await self.turn("lo studio Blu", "b")
+        await self.turn("lo studio Hobby", "b")
         a = await self.turn("E a ventuno gradi.", "a")
         b = await self.turn("e a 20,5 gradi", "b")
         self.assertEqual((a.kind, b.kind), ("accepted", "accepted"))
         self.assertEqual(a.calls[0].variables, {"stanza": "studio", "temperatura": 21})
-        self.assertEqual(b.calls[0].variables, {"stanza": "studio_blu", "temperatura": 20.5})
+        self.assertEqual(b.calls[0].variables, {"stanza": "studio_hobby", "temperatura": 20.5})
         self.assertEqual(len(self.model_inputs), 2)
 
     async def test_confirmation_cannot_follow_an_expired_session_or_a_changed_satellite(self):
@@ -183,7 +183,7 @@ class ValueRevisionTests(unittest.IsolatedAsyncioTestCase):
     async def test_confirmation_revalidates_exact_canonical_target(self):
         await self.set_study()
         self.assertEqual((await self.turn("a 21 gradi")).kind, "clarify")
-        self.state.tools["temperature"].name_map["stanza"]["Studio"] = ["studio_blu"]
+        self.state.tools["temperature"].name_map["stanza"]["Studio"] = ["studio_hobby"]
         result = await self.turn("sì")
         self.assertNotEqual(result.kind, "accepted")
         self.assertEqual(self.dispatched_temperatures(), [22])

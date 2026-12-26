@@ -28,7 +28,7 @@ def tool(name, names, kind="entity", extra=None):
 def state():
     entities = {
         "light.studio": Entity("light.studio", "Studio"),
-        "light.blu": Entity("light.blu", "Studio Blu"),
+        "light.hobby": Entity("light.hobby", "Studio Hobby"),
         "light.group": Entity("light.group", "Corridoio LED",
             attributes={"entity_id": ["light.led1", "light.led2"]}, platform="group"),
         "light.led1": Entity("light.led1", "LED uno"),
@@ -50,16 +50,16 @@ def state():
 def climate_state():
     entities = {
         "climate.vsm": Entity("climate.vsm", "VSM", area_id="studio"),
-        "climate.blu": Entity("climate.blu", "VSH", area_id="studio_blu"),
+        "climate.hobby": Entity("climate.hobby", "VSH", area_id="studio_hobby"),
     }
     info = HomeAssistantInfo(states={}, entities=entities, catalog_entities=entities.copy(),
         areas={"studio": Area("studio", "Studio"),
-               "studio_blu": Area("studio_blu", "Studio Blu")}, floors={})
+               "studio_hobby": Area("studio_hobby", "Studio Hobby")}, floors={})
     temperature = Tool(name="temperature", tool={"type": "function", "function": {
         "name": "temperature", "parameters": {"type": "object", "properties": {
             "stanza": {"type": "string"}, "temperatura": {"type": "integer"}},
             "required": ["stanza", "temperatura"]}}},
-        name_map={"stanza": {"Studio": ["studio"], "Studio Blu": ["studio_blu"]}},
+        name_map={"stanza": {"Studio": ["studio"], "Studio Hobby": ["studio_hobby"]}},
         field_kinds={"stanza": "area"}, capability_domains={"climate"},
         field_units={"temperatura": "degrees"}, intent_actions={"set": {}})
     return SimpleNamespace(hass_info=info, geometry=HomeGeometry.from_info(info),
@@ -92,7 +92,7 @@ class ValidationTests(unittest.TestCase):
                 _, issues = validate_proposals(current, text, proposal)
                 self.assertFalse(issues, issues)
         for text in ("Imposta la vola dello studio a 22 gradi",
-                     "Imposta la valvola dello Studio Blu a 22 gradi",
+                     "Imposta la valvola dello Studio Hobby a 22 gradi",
                      "Imposta la valvola dello studio a 23 gradi"):
             with self.subTest(text=text):
                 self.assertTrue(validate_proposals(current, text, proposal)[1])
@@ -201,8 +201,8 @@ class ValidationTests(unittest.TestCase):
         calls, issues = self.check("accendi Studio", [("devices", {"target": "Studio", "action": "on"})])
         self.assertFalse(issues)
         self.assertEqual(calls[0].variables["target"], "light.studio")
-        for text, target in [("accendi Studio", "Studio Blu"),
-                             ("accendi Studio Blu", "Studio"),
+        for text, target in [("accendi Studio", "Studio Hobby"),
+                             ("accendi Studio Hobby", "Studio"),
                              ("accendi alluce di studio", "Studio"),
                              ("accendi allucestudio", "Studio")]:
             with self.subTest(text=text):

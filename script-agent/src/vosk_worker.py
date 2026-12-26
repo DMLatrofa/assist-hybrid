@@ -21,7 +21,7 @@ CONTEXT = [
 ] + ("fra tra dieci minuti dopo domani poi quando se solo ma tranne aspetta ho detto hai che "
      "come cosa perché voglio per cento venti senza anche più meno luce luci televisione ventilatore "
      "ventola led scrivania televisore non spegnere accendere ora ore alla alle un una musica "
-     "il lo la le in nello nella del della dello blue").split()
+     "il lo la le in nello nella del della dello obby").split()
 
 
 def _digest(path):

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Run only against an ephemeral, separately named demo project.
+set -euo pipefail
+export DEMO_WEB_PORT=${DEMO_WEB_PORT:-15016} DEMO_VOICE_PORT=${DEMO_VOICE_PORT:-10516}
+project="hybrid-check-$(date +%s)-$$"
+demo() { docker compose -p "$project" -f compose.demo.yaml "$@"; }
+finish() {
+  if [ "$?" -ne 0 ]; then demo logs --tail 60; fi
+  demo down -v
+}
+trap finish EXIT
+demo up --wait --wait-timeout 90 --no-build
+test_demo() {
+  demo exec -T demo cat /data/admin-token | python3 smoke.py
+}
+test_demo
+demo exec -T demo touch /data/test-persistence
+demo restart demo
+demo up --wait --wait-timeout 90 --no-build
+demo exec -T demo test -f /data/test-persistence
+test_demo
+demo stop demo
+demo run --no-deps --rm -T demo /usr/src/.venv/bin/python - <<'PY'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from data_backup import backup, restore
+with TemporaryDirectory() as work:
+    target = Path(work) / 'restore'
+    target.mkdir()
+    archive = Path(work) / 'private.zip'
+    backup(Path('/data'), archive)
+    restore(target, archive)
+    assert (target / 'providers.json').is_file()
+    assert (target / 'overrides.yaml').is_file()
+    assert not (target / 'admin-token').exists()
+    assert not (target / 'test-persistence').exists()
+    print("Backup and restore OK")
+PY

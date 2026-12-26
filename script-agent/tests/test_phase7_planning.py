@@ -49,7 +49,7 @@ class LightPlanningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan.targets, ("light.studio",))
         names = self.state.tools["devices"].name_map["target"]
         names.pop("Studio")
-        names["scrivania"] = ["light.blu"]
+        names["scrivania"] = ["light.hobby"]
         self.state.configuration_revision += 1
         self.assertEqual((await self.simulate("Spegnila")).kind, "clarify")
 
@@ -57,13 +57,13 @@ class LightPlanningTests(unittest.IsolatedAsyncioTestCase):
         self.state.recognizer.get_tool_calls = lambda *_: (
             [("devices", {"target": "scrivania", "action": "on"})], "")
         self.assertEqual((await self.simulate("Accendi")).kind, "clarify")
-        self.state.tools["devices"].name_map["target"]["scrivania"] = ["light.blu"]
+        self.state.tools["devices"].name_map["target"]["scrivania"] = ["light.hobby"]
         self.state.configuration_revision += 1
         reply = await self.simulate("scrivania")
         self.assertNotEqual(reply.kind, "action")
         self.assertIsNone(self.coord.store.get("a").pending)
         fresh = await self.simulate("Accendi scrivania")
-        self.assertEqual(fresh.targets, ("light.blu",))
+        self.assertEqual(fresh.targets, ("light.hobby",))
 
     async def test_unresolved_pronoun_never_carries_a_synthetic_label_into_next_turn(self):
         self.state.recognizer.get_tool_calls = lambda *_: (

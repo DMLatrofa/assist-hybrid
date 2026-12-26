@@ -8,7 +8,7 @@ from action_validation import (DirectLight, _single_light_route, catalog_aliases
                                direct_light_request, uses_individual_light_routes, words)
 from alias_language import safe_alias
 from named_devices import (_MAIN_LIGHTS, _FLOOR_LAMP, _VERANDA_LIGHT, _STUDIO_LIGHT,
-                           _BLU_LIGHT, _main_light_request, locative_light_conflicts,
+                           _HOBBY_LIGHT, _main_light_request, locative_light_conflicts,
                            locative_light_room)
 
 _OUTSIDE = "light.ingresso_esterno"
@@ -88,7 +88,7 @@ def _check_name(state, area, name, catalog):
             or any(locative_light_room(label) == room for label in catalog)):
         raise ValueError(f"«{name}» coincide con un altro nome in Home Assistant.")
     # Never mask a qualified request such as "scrivania in studio". Keep
-    # approved compound room names (e.g. Studio Blu) as complete names.
+    # approved compound room names (e.g. Studio Hobby) as complete names.
     if name not in _DEFAULTS.get(area, (None, []))[1]:
         for start in range(len(room)):
             for end in range(start + 1, len(room) + 1):
@@ -180,7 +180,7 @@ def _options(state, area, catalog):
         if entity.area_id != area or entity.domain != "light":
             continue
         if _route(state, area, key, "accendi", catalog, ""):
-            label = {_STUDIO_LIGHT: "Scrivania", _BLU_LIGHT: "Lampadina Studio Blu"}.get(key, entity.name)
+            label = {_STUDIO_LIGHT: "Scrivania", _HOBBY_LIGHT: "Lampadina Studio Hobby"}.get(key, entity.name)
             options.append({"id": key, "name": label})
     return sorted(options, key=lambda x: (x["name"].casefold(), x["id"]))
 

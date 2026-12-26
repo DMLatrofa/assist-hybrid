@@ -47,7 +47,7 @@ class DictionaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.targets, ("light.studio",))
         self.assertEqual(result.calls[0].variables["action"], "on")
         self.assertFalse(self.seen)
-        self.names["iscrivania"] = ["light.blu"]
+        self.names["iscrivania"] = ["light.hobby"]
         blocked = await self.turn(phrase, session="other", dry_run=True)
         self.assertNotEqual(blocked.source, "dictionary")
         self.assertFalse(blocked.calls)
@@ -77,9 +77,9 @@ class DictionaryTests(unittest.IsolatedAsyncioTestCase):
         self.state.hass.call_service.assert_not_awaited()
 
     async def test_attached_verb_and_real_alias_need_confirmation_once(self):
-        self.names["comodino"] = ["light.blu"]
+        self.names["comodino"] = ["light.hobby"]
         for phrase, target, verb in (("Speniscrivania", "light.studio", "off"),
-                                     ("Spini comodino.", "light.blu", "off"),
+                                     ("Spini comodino.", "light.hobby", "off"),
                                      ("Asciani scrivania", "light.studio", "on")):
             plan = await self.turn(phrase, phrase)
             self.assertEqual(plan.kind, "clarify")
@@ -100,7 +100,7 @@ class DictionaryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_exact_alias_and_no_negations_compounds_or_group(self):
         for text in ("Non speni scrivania", "Spini scrivania e cucina", "Speniscrivania?",
-                     "Spenilampada", "Spini corridoio LED", "Spini scrivanie", "Spini Studio Blue"):
+                     "Spenilampada", "Spini corridoio LED", "Spini scrivanie", "Spini Studio Obby"):
             result = await self.turn(text, text)
             self.assertNotEqual(result.source, "dictionary")
             self.assertFalse((await self.turn("sì", text)).targets)
@@ -116,7 +116,7 @@ class DictionaryTests(unittest.IsolatedAsyncioTestCase):
         await self.turn("Speniscrivania", "z")
         await self.turn("Accendi scrivania", "z", dry_run=True)
         self.assertFalse((await self.turn("Sì", "z")).calls)
-        self.names["scrivania"] = ["light.blu"]
+        self.names["scrivania"] = ["light.hobby"]
         self.state.configuration_revision += 1
         self.assertFalse((await self.turn("Sì", "c")).calls)
         self.state.hass.call_service.assert_not_awaited()

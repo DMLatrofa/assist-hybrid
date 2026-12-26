@@ -42,20 +42,20 @@ class SharingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_history_contains_only_approved_labels_and_correct_status_in_order(self):
         await self.turn("Come si forma la neve?")
-        first = await self.turn("Accendi la luce in studio Blu")
+        first = await self.turn("Accendi la luce in studio Hobby")
         self.assertEqual(first.kind, "accepted")
-        await self.turn("Spegni la luce in studio Blu", dry=True)
+        await self.turn("Spegni la luce in studio Hobby", dry=True)
         self.assertEqual(len(self.sent), 1)
         await self.turn("Cosa ti ho chiesto finora?")
         payload = self.sent[-1]
         self.assertNotIn("tools", payload)
         contents = [m["content"] for m in payload["messages"]]
         self.assertIn("Come si forma la neve?", contents[1])
-        self.assertIn("Studio Blu", contents[3])
+        self.assertIn("Studio Hobby", contents[3])
         self.assertIn("accettat", contents[4].lower())
         self.assertIn("simula", contents[6].lower())
         self.assertIn("finora", contents[-1])
-        for leak in ("script.", "studio_blu", "regola_luminosita", "luminosita", "satellite"):
+        for leak in ("script.", "studio_hobby", "regola_luminosita", "luminosita", "satellite"):
             self.assertNotIn(leak, json.dumps(payload))
         await self.turn("Come si forma la neve?", session="b")
         self.assertEqual(len(self.sent[-1]["messages"]), 2)
@@ -77,24 +77,24 @@ class SharingTests(unittest.IsolatedAsyncioTestCase):
         raw["chat"]["model"] = "bad"
         raw["chat_fallback"] = dict(kind="api", model="other", endpoint="https://example.org")
         self.enable(ProviderConfig.parse(raw))
-        await self.turn("Accendi la luce in studio Blu")
+        await self.turn("Accendi la luce in studio Hobby")
         self.coordinator.store.get("a").record("Domanda", "Eco privata", "chat")
         await self.turn("Come si prepara il riso?")
         self.assertEqual(len(self.sent), 2)
-        self.assertIn("Studio Blu", str(self.sent[0]))
-        self.assertNotIn("Blu", str(self.sent[1]))
+        self.assertIn("Studio Hobby", str(self.sent[0]))
+        self.assertNotIn("Hobby", str(self.sent[1]))
         self.assertNotIn("Eco privata", str(self.sent[1]))
 
     async def test_technical_ids_are_removed_from_generic_messages_and_responses(self):
         self.state.chat_router.instructions = SimpleNamespace(
             context=lambda text: "Rispondi brevemente. Riferimento script.privato")
         session = self.coordinator.store.get("a")
-        session.record("light.privata sensor.123abc", "studio_blu 1122ffee001122ffee001122ffee1122", "chat")
+        session.record("light.privata sensor.123abc", "studio_hobby 1122ffee001122ffee001122ffee1122", "chat")
         result = await self.turn("Cosa ho fatto prima?")
         self.assertEqual(result.source, "chat")
         message = str(self.sent[-1])
         self.assertIn("Rispondi brevemente", message)
-        for leak in ("light.privata", "studio_blu", "1122ffee", "sensor.123abc", "script.privato"):
+        for leak in ("light.privata", "studio_hobby", "1122ffee", "sensor.123abc", "script.privato"):
             self.assertNotIn(leak, message)
 
     async def test_revised_temperature_keeps_resolved_room_value_and_simulation(self):
@@ -117,29 +117,29 @@ class SharingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_exact_last_command_uses_recorded_status_without_model_inference(self):
         question = "Qual è il mio ultimo comando e qual è stato l’esito?"
-        await self.turn("Accendi la luce in studio Blu", dry=True)
+        await self.turn("Accendi la luce in studio Hobby", dry=True)
         reply = await self.turn(question, dry=True)
         self.assertEqual(reply.source, "history")
-        self.assertIn("Studio Blu", reply.text)
+        self.assertIn("Studio Hobby", reply.text)
         self.assertIn("Nessun comando inviato", reply.text)
         self.assertFalse(reply.calls)
-        self.assertNotIn("Blu", (await self.turn(question, session="other")).text)
+        self.assertNotIn("Hobby", (await self.turn(question, session="other")).text)
         await self.turn("Spegni la luce in studio")
         accepted = await self.turn("Qual è stato il mio ultimo comando?")
         self.assertIn("accettato", accepted.text)
         self.assertIn("non verificato", accepted.text)
         self.state.hass.call_service.side_effect = TimeoutError()
-        await self.turn("Accendi la luce in studio Blu")
+        await self.turn("Accendi la luce in studio Hobby")
         self.assertIn("incerto", (await self.turn("Qual è il mio ultimo comando?")).text)
         self.assertEqual(self.state.hass.call_service.await_count, 2)
         self.assertFalse(self.sent)
 
     async def test_last_command_never_substitutes_an_older_label(self):
-        await self.turn("Accendi la luce in studio Blu", dry=True)
+        await self.turn("Accendi la luce in studio Hobby", dry=True)
         self.coordinator.store.get("a").record("private", "", "action")
         result = await self.turn("Qual è stato l'esito dell'ultimo comando?", dry=True)
         self.assertEqual(result.source, "history")
-        self.assertNotIn("Blu", result.text)
+        self.assertNotIn("Hobby", result.text)
         self.assertNotIn("private", result.text)
         self.assertIn("Simulazione", result.text)
 

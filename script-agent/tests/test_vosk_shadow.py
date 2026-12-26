@@ -38,7 +38,7 @@ class VocabularyTests(unittest.TestCase):
         from vosk_shadow import vocabulary
         state = setup_verified_lights()
         first = vocabulary(state)
-        for label in ("studio", "studio blue", "cucina", "salone", "scrivania"):
+        for label in ("studio", "studio obby", "cucina", "salone", "scrivania"):
             self.assertIn("spegni " + label, first)
         self.assertIn("accendi cucina", first)
         self.assertNotIn("spegni termosifone studio", first)

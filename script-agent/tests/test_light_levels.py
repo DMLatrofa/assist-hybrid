@@ -9,9 +9,9 @@ from test_named_devices import DESK, CORRIDOR, LIGHTS, MEMBERS, adapter
 from test_studio_colors import fixture as color_fixture
 
 SCRIPT = "script_agent_intensita_luci"
-BLU = "light.esempio_blu"
+HOBBY = "light.esempio_hobby"
 FLOOR = "light.luce_salone"
-LABELS = {"scrivania": [DESK], "esempio_blu": [BLU], "Luce piantana": [FLOOR], "LED corridoio": [CORRIDOR]}
+LABELS = {"scrivania": [DESK], "esempio_hobby": [HOBBY], "Luce piantana": [FLOOR], "LED corridoio": [CORRIDOR]}
 
 
 def fixture():
@@ -20,7 +20,7 @@ def fixture():
     labels = dict(state.tools[LIGHTS].name_map["target"])
     labels["LED corridoio"] = [CORRIDOR]
     state.tools[LIGHTS] = adapter(LIGHTS, labels, [v[0] for v in labels.values()])
-    for target in (DESK, BLU, FLOOR, CORRIDOR, *MEMBERS):
+    for target in (DESK, HOBBY, FLOOR, CORRIDOR, *MEMBERS):
         for catalog in (info.entities, info.catalog_entities):
             lamp = catalog[target]
             catalog[target] = replace(lamp, attributes={**lamp.attributes,
@@ -59,8 +59,8 @@ class LevelTests(unittest.IsolatedAsyncioTestCase):
             ("Scrivania al 100%", 100, DESK),
             ("Accendi lo studio all'1%", 1, DESK),
             ("studio allo zero per cento", 0, DESK),
-            ("luce studio Blu al 20%", 20, BLU),
-            ("lo studio Blu al 42%", 42, BLU),
+            ("luce studio Hobby al 20%", 20, HOBBY),
+            ("lo studio Hobby al 42%", 42, HOBBY),
             ("Porta la piantana al 60%", 60, FLOOR),
             ("Imposta la luminosità della piantana all’80%", 80, FLOOR),
             ("Corridoio al 90%", 90, CORRIDOR),
@@ -82,7 +82,7 @@ class LevelTests(unittest.IsolatedAsyncioTestCase):
         state = fixture()
         coord = ConversationCoordinator(state)
         for first, target in [("Luce studio magenta", DESK), ("Luce studio bianca", DESK),
-                              ("Accendi studio Blu", BLU), ("Accendi la piantana", FLOOR),
+                              ("Accendi studio Hobby", HOBBY), ("Accendi la piantana", FLOOR),
                               ("Accendi il corridoio", CORRIDOR)]:
             plan = await coord.handle(first, first, "it", dry_run=True)
             self.assertEqual(plan.targets, (target,))
@@ -120,7 +120,7 @@ class LevelTests(unittest.IsolatedAsyncioTestCase):
                      "Luce studio al -5%", "Luce studio al 2,5%", "Luce studio al 3.5%",
                      "Alza luce studio del 10%", "Abbassala del 20%", "Luce studio al 20%?",
                      "Alza studio 20%", "Abbassa la piantana 10%", "Accendi studio allo 0%",
-                     "Non mettere lo studio al 10%", "Luce studio Blue al 12%",
+                     "Non mettere lo studio al 10%", "Luce studio Obby al 12%",
                      "Luce studio e piantana al 10%", "Scrivania magenta al 20%",
                      "Metti la luce della cucina al 10%", "Luce salone al 20%",
                      "Led corridoio porta al 20%", "Display studio al 10%", "Luce studio al 10% domani"):
@@ -131,7 +131,7 @@ class LevelTests(unittest.IsolatedAsyncioTestCase):
             state.recognizer.get_tool_calls_with_history.assert_not_called()
 
     async def test_exact_collision_as_direct_request_or_answer(self):
-        for noun in ("luce studio", "luce dello studio", "lampada studio Blu", "luci del corridoio"):
+        for noun in ("luce studio", "luce dello studio", "lampada studio Hobby", "luci del corridoio"):
             s = fixture()
             s.hass_info.catalog_entities["light.b"] = Entity("light.b", noun)
             c = ConversationCoordinator(s)
@@ -153,13 +153,13 @@ class LevelTests(unittest.IsolatedAsyncioTestCase):
             elif fault == "public":
                 tool.exposed = True
             elif fault == "unmapped":
-                tool.name_map["target"]["scrivania"] = [BLU]
+                tool.name_map["target"]["scrivania"] = [HOBBY]
             elif fault == "unexposed":
                 del info.entities[DESK]
             elif fault == "modes":
                 info.entities[DESK].attributes["supported_color_modes"] = ["onoff"]
             elif fault == "area":
-                info.entities[DESK].area_id = "studio_blu"
+                info.entities[DESK].area_id = "studio_hobby"
             elif fault == "group":
                 info.entities[DESK].platform = "group"
             elif fault == "ambiguous":
@@ -184,7 +184,7 @@ class LevelTests(unittest.IsolatedAsyncioTestCase):
         ok = (SCRIPT, {"target": "scrivania", "luminosita": 10})
         for proposed in ([ok, ok], [(SCRIPT, {**ok[1], "luminosita": 10.0})],
                          [(SCRIPT, {**ok[1], "luminosita": 20})],
-                         [(SCRIPT, {**ok[1], "target": "esempio_blu"})],
+                         [(SCRIPT, {**ok[1], "target": "esempio_hobby"})],
                          [(SCRIPT, {**ok[1], "color": "blue"})],
                          [("regola_luminosita", {"stanza": "studio", "luminosita": 10})]):
             self.assertTrue(validate_proposals(state, text, proposed)[1])

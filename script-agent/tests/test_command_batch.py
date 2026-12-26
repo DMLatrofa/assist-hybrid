@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 from conversation import ConversationCoordinator
 from hass_api import ServiceDispatchError
-from test_light_levels import fixture, DESK, BLU, FLOOR, CORRIDOR
+from test_light_levels import fixture, DESK, HOBBY, FLOOR, CORRIDOR
 from test_named_devices import KITCHEN, SALONE, MEMBERS
 
 PAIR = "Accendi il salone e spegni la cucina."
@@ -98,8 +98,8 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         for text, light, room in (
             ("Accendi la luce e spegni il termosifone nello studio", DESK, "studio"),
             ("Accendi la luce nello studio e spegni il termosifone", DESK, "studio"),
-            ("Accendi la luce nello Studio Blu e spegni il termosifone in studio",
-             BLU, "studio"),
+            ("Accendi la luce nello Studio Hobby e spegni il termosifone in studio",
+             HOBBY, "studio"),
         ):
             with self.subTest(text=text):
                 result = await self.say(text, text, dry_run=True)
@@ -151,14 +151,14 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         for text, target, room, extra in [
                 ("Imposta la luce magenta al 20% e spegni il riscaldamento nello studio",
                  DESK, "studio", {"luminosita": 20, "tonalita": 300, "saturazione": 100}),
-                ("Accendi la luce e spegni il riscaldamento nello studio Blu",
-                 BLU, "studio_blu", {"action": "on"}),
-                ("Luce studio al 20% e spegni il riscaldamento nello studio Blu",
-                 DESK, "studio_blu", {"luminosita": 20}),
+                ("Accendi la luce e spegni il riscaldamento nello studio Hobby",
+                 HOBBY, "studio_hobby", {"action": "on"}),
+                ("Luce studio al 20% e spegni il riscaldamento nello studio Hobby",
+                 DESK, "studio_hobby", {"luminosita": 20}),
                 ("Imposta la luce al 30% e spegni il riscaldamento nello studio",
                  DESK, "studio", {"luminosita": 30}),
-                ("Luce studio bianca fredda e spegni il riscaldamento nello studio Blu",
-                 DESK, "studio_blu", {"kelvin": 6500})]:
+                ("Luce studio bianca fredda e spegni il riscaldamento nello studio Hobby",
+                 DESK, "studio_hobby", {"kelvin": 6500})]:
             with self.subTest(text=text):
                 result = await agent.handle(text, text, "it", dry_run=True)
                 self.assertEqual([c.variables for c in result.calls],
@@ -179,7 +179,7 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_shared_room_guesses_or_incomplete_list(self):
         from test_room_heating import heating
         self.state.tools.update(heating().tools)
-        for phrase in ("nello studio Blu", "nello studio Blue", "nello studio e spegni cucina",
+        for phrase in ("nello studio Hobby", "nello studio Obby", "nello studio e spegni cucina",
                        "", "nello studio domani", "nello studio?", "nello studio o in bagno"):
             text = "Imposta la luce bianca e accendi il riscaldamento " + phrase
             result = await self.say(text, text, dry_run=True)
@@ -208,7 +208,7 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
             ("Luce studio magenta e spegni la cucina", (DESK, KITCHEN)),
             ("Spegni la cucina e scrivania bianca", (KITCHEN, DESK)),
             ("Luce studio al 20% e corridoio al 10%", (DESK, CORRIDOR)),
-            ("Accendi la luce in studio e spegni lo studio Blu", (DESK, BLU)),
+            ("Accendi la luce in studio e spegni lo studio Hobby", (DESK, HOBBY)),
         ]:
             with self.subTest(text=text):
                 result = await self.say(text, text, dry_run=True)

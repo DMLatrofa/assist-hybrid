@@ -80,7 +80,7 @@ class WhiteTests(unittest.IsolatedAsyncioTestCase):
         await coord.handle("turns", "Accendi la luce", "it", dry_run=True)
         white = await coord.handle("turns", REQUEST, "it", dry_run=True)
         self.assertEqual(white.targets, (DESK,))
-        for text, target in (("Spegni studio", DESK), ("Accendi studio Blu", "light.esempio_blu")):
+        for text, target in (("Spegni studio", DESK), ("Accendi studio Hobby", "light.esempio_hobby")):
             plan = await coord.handle("turns", text, "it", dry_run=True)
             self.assertEqual(plan.targets, (target,))
             self.assertNotEqual(plan.calls[0].tool_id, SCRIPT)
@@ -88,14 +88,14 @@ class WhiteTests(unittest.IsolatedAsyncioTestCase):
     def test_denies_model_substitution_and_malformed_requests(self):
         state = fixture()
         correct = (SCRIPT, {"target": "scrivania", "kelvin": 2700})
-        for phrase in ("Luce studio Blu bianca", "non mettere la luce studio bianca",
+        for phrase in ("Luce studio Hobby bianca", "non mettere la luce studio bianca",
                        "Luce studio bianca?", "Luce studio bianca e bagno", "Luce studio bianca 50%",
                        "Spegni la luce studio bianca", "Luce studio bianca calda fredda",
                        "imposta scrivania a 2700 kelvin", "Accendi scrivania", "studio", "Luce bianca"):
             self.assertTrue(validate_proposals(state, phrase, [correct])[1], phrase)
         for other in ({"kelvin": k, "target": "scrivania"} for k in (2700.0, True, 4000, 6500, 2800)):
             self.assertTrue(validate_proposals(state, REQUEST, [(SCRIPT, other)])[1])
-        for calls in ([correct, correct], [(SCRIPT, {"target": "esempio_blu", "kelvin": 2700})],
+        for calls in ([correct, correct], [(SCRIPT, {"target": "esempio_hobby", "kelvin": 2700})],
                       [("assist_scrivania", {"target": "scrivania", "action": "on"})]):
             self.assertTrue(validate_proposals(state, REQUEST, calls)[1])
 
@@ -112,13 +112,13 @@ class WhiteTests(unittest.IsolatedAsyncioTestCase):
             elif fault == "unexposed":
                 del info.entities[DESK]
             elif fault == "moved":
-                lamp.area_id = "studio_blu"
+                lamp.area_id = "studio_hobby"
             elif fault == "unsupported":
                 lamp.attributes["supported_color_modes"] = ["hs"]
             elif fault == "range":
                 lamp.attributes["min_color_temp_kelvin"] = 3000
             elif fault == "multiple":
-                tool.field_targets["target"].append("light.esempio_blu")
+                tool.field_targets["target"].append("light.esempio_hobby")
             elif fault == "visible_switch":
                 info.entities["switch.luce_studio"] = info.catalog_entities["switch.luce_studio"]
             elif fault == "extra_switch":

@@ -50,11 +50,11 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(agree(["Ciao, l’assistente. Spegni la luce in studio.",
                                 "Ti parlo in italiano. Spegni la luce in studio."]),
                          "Spegni la luce in studio.")
-        self.assertEqual(agree(["Ciao assistente, Accendi la luce in studio Blue.",
-                                "Ti parlo in italiano, Accendi la luce in studio, Blue."]),
-                         "Accendi la luce in studio Blue.")
+        self.assertEqual(agree(["Ciao assistente, Accendi la luce in studio Obby.",
+                                "Ti parlo in italiano, Accendi la luce in studio, Obby."]),
+                         "Accendi la luce in studio Obby.")
         for a,b in (("21,5 gradi", "21 5 gradi"), ("Spegni?", "Spegni"),
-                    ("spegni", "non spegnere"), ("spegni in Studio", "spegni in Studio Blu"),
+                    ("spegni", "non spegnere"), ("spegni in Studio", "spegni in Studio Hobby"),
                     ("Sì, spegni", "Sì spegni"), ("22<unk>", "22<unk>")):
             self.assertIsNone(agree(["Ciao, l'assistente. " + a, "Ti parlo in italiano. " + b]))
 

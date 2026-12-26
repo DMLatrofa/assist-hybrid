@@ -4,7 +4,7 @@ import re
 
 import room_heating as heating
 import studio_white
-from named_devices import _MAIN_LIGHTS, _STUDIO_LIGHT, _BLU_LIGHT, _CORRIDOR_GROUP
+from named_devices import _MAIN_LIGHTS, _STUDIO_LIGHT, _HOBBY_LIGHT, _CORRIDOR_GROUP
 
 YES = re.compile(r"(?:s[iì](?:,? confermo)?|confermo)[.!]?", re.I)
 _VERB = r"(?:accendi|spegni|imposta|metti|mettiamo|porta|regola|attiva|disattiva|alza|abbassa)"
@@ -16,7 +16,7 @@ _JOIN = re.compile(
 )
 _LIGHTS = {target: f"la luce {prep} {name}"
            for name, (_, prep, _, target, _) in _MAIN_LIGHTS.items() if name != "soggiorno"}
-_LIGHTS.update({_STUDIO_LIGHT: "la luce dello Studio", _BLU_LIGHT: "la luce dello Studio Blu",
+_LIGHTS.update({_STUDIO_LIGHT: "la luce dello Studio", _HOBBY_LIGHT: "la luce dello Studio Hobby",
                 _CORRIDOR_GROUP: "le luci del corridoio"})
 _WHITE = {2700: "bianco caldo", 4000: "bianco neutro", 6500: "bianco freddo"}
 _HEAT_ONLY = re.compile(r"(?:accendi|spegni|attiva|disattiva) (?:il )?(?:riscaldamento|termosifone)")

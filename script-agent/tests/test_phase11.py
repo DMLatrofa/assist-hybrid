@@ -25,7 +25,7 @@ class MissingRoom(unittest.IsolatedAsyncioTestCase):
 
     async def test_short_answer_only_uses_the_verified_light_without_the_model(self):
         for i, (answer, target) in enumerate((("Lo studio.", "light.esempio_studio"), ("La cucina", KITCHEN),
-                                            ("Studio Blu", "light.esempio_blu"), ("In studio", "light.esempio_studio"))):
+                                            ("Studio Hobby", "light.esempio_hobby"), ("In studio", "light.esempio_studio"))):
             first = await self.say("Spegni la luce.", str(i))
             self.assertEqual(first.kind, "clarify")
             self.assertFalse(first.calls)
@@ -137,7 +137,7 @@ class UncertainSwitchOff(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((await self.say("sì",str(i))).calls)
 
     async def test_no_proposal_if_readings_differ_on_target_or_polarity(self):
-        for other in ("Accendi in studio", "Spend in studio Blu", "non spend in studio",
+        for other in ("Accendi in studio", "Spend in studio Hobby", "non spend in studio",
                       "spendi in cucina", "spendi 20 euro", "spendi in studio?"):
             q = await self.say(Disagreement(("Spegni in studio", other)), str(self.seq))
             self.assertFalse(q.calls)

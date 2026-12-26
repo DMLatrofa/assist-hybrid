@@ -7,7 +7,7 @@ import studio_palette
 import studio_white
 from models import Entity
 from studio_combo import SCRIPT, parse, proposal, validate
-from test_light_levels import BLU, fixture as level_fixture
+from test_light_levels import HOBBY, fixture as level_fixture
 from test_named_devices import DESK, adapter
 
 COLOR = "Luce studio magenta al 20%"
@@ -56,7 +56,7 @@ class ComboTests(unittest.TestCase):
                 "Luce studio magenta al 20%?", "Non mettere luce studio magenta al 20%",
                 "Luce studio magenta e luce cucina al 20%", "Luce studio magenta. Al 20%",
                 "Luce studio magenta al 20% o al 30%", "Luce studio magenta al 20% e spegni il bagno",
-                "Luce studio Blu magenta al 20%", "Piantana magenta al 20%",
+                "Luce studio Hobby magenta al 20%", "Piantana magenta al 20%",
                 "Luce studio rosso o blu al 20%", "Scrivania a 2700 kelvin al 20%"):
             with self.subTest(utterance=utterance):
                 self.assertIsNone(parse(utterance))
@@ -105,7 +105,7 @@ class ComboTests(unittest.TestCase):
         good = proposal(parse(COLOR))
         self.assertTrue(validate(state, COLOR, [good])[0])
         self.assertFalse(validate(state, COLOR, [(SCRIPT, {**good[1], "target": "esempio_studio"})])[0])
-        tool.name_map["target"]["esempio_studio"].append(BLU)
+        tool.name_map["target"]["esempio_studio"].append(HOBBY)
         self.assertFalse(validate(state, COLOR, [good])[0])
 
     def test_rechecks_schema_authorities_modes_and_alias_conflicts(self):
@@ -130,7 +130,7 @@ class ComboTests(unittest.TestCase):
                 elif fault == "required":
                     params["required"].append("kelvin")
                 elif fault == "selector":
-                    tool.field_targets["target"].append(BLU)
+                    tool.field_targets["target"].append(HOBBY)
                 elif fault == "kind":
                     tool.field_kinds["target"] = "area"
                 elif fault == "action":
@@ -150,7 +150,7 @@ class ComboTests(unittest.TestCase):
                 elif fault == "group":
                     lamp.platform = "group"
                 elif fault == "room":
-                    lamp.area_id = "studio_blu"
+                    lamp.area_id = "studio_hobby"
                 elif fault == "ambiguous":
                     info.catalog_entities["light.ambiguous"] = Entity("light.ambiguous", COLOR)
                 self.assertEqual(validate(state, text, [proposal(parse(text))]),

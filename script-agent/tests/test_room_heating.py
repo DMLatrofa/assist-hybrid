@@ -19,7 +19,7 @@ def heating():
     tool = replace(s.tools.pop("temperature"), name=SETPOINT)
     props = tool.tool["function"]["parameters"]["properties"]
     props["temperatura"] = {"type":"number", "minimum":5,"maximum":30}
-    tool.field_targets = {"stanza":["studio","studio_blu","cucina"]}
+    tool.field_targets = {"stanza":["studio","studio_hobby","cucina"]}
     tool.name_map["stanza"]["Cucina"] = ["cucina"]
     for label, target in (("Soggiorno", "soggiorno"), ("Camera da letto", "camera_da_letto"),
                           ("Bagno", "bagno"), ("Corridoio", "corridoio")):
@@ -54,7 +54,7 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
         calls, issues = validate_proposals(state, text, proposal)
         self.assertEqual(issues, [])
         self.assertEqual(calls[0].variables, {"stanza": "studio", "action": "on"})
-        for other in ("Accendi il riscaldamento", "Accendi il riscaldamento in Studio Blu"):
+        for other in ("Accendi il riscaldamento", "Accendi il riscaldamento in Studio Hobby"):
             self.assertTrue(validate_proposals(state, other, proposal)[1])
         inventory["switch.second"] = Entity("switch.second", "Riscaldamento")
         self.assertTrue(validate_proposals(state, text, proposal)[1])
@@ -77,7 +77,7 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
         for q, expected, target in (
             ("Metti lo studio a 21,5 gradi.", SETPOINT, dict(stanza="studio", temperatura=21.5)),
             ("Accendi il riscaldamento in Studio", CONTROL, dict(stanza="studio", action="on")),
-            ("Spegni il riscaldamento dello studio Blu.", CONTROL, dict(stanza="studio_blu", action="off")),
+            ("Spegni il riscaldamento dello studio Hobby.", CONTROL, dict(stanza="studio_hobby", action="off")),
             ("Attiva il riscaldamento nello studio", CONTROL, dict(stanza="studio", action="on")),
             ("Accendi il riscaldamento in salone", CONTROL, dict(stanza="soggiorno", action="on")),
             ("Spegni il riscaldamento della camera", CONTROL, dict(stanza="camera_da_letto", action="off")),
@@ -99,8 +99,8 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
         agent = ConversationCoordinator(state)
         for text, room, action in (
             ("spegni il termosifone dello studio", "studio", "off"),
-            ("Accendi il termosifone nello Studio Blu!", "studio_blu", "on"),
-            ("Disattiva il termosifone dello Studio Blu.", "studio_blu", "off"),
+            ("Accendi il termosifone nello Studio Hobby!", "studio_hobby", "on"),
+            ("Disattiva il termosifone dello Studio Hobby.", "studio_hobby", "off"),
         ):
             with self.subTest(text=text):
                 plan = await agent.handle(text, text, "it-IT", dry_run=True)
@@ -126,9 +126,9 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
         for text in (
             "Spegni il termosifone",
             "Spegni i termosifoni dello studio",
-            "Spegni il termosifone dello Studio o dello Studio Blu",
-            "Spegni il termosifone dello Studio e dello Studio Blu",
-            "Spegni il termosifone dello Studio Blue",
+            "Spegni il termosifone dello Studio o dello Studio Hobby",
+            "Spegni il termosifone dello Studio e dello Studio Hobby",
+            "Spegni il termosifone dello Studio Obby",
             "Non spegnere il termosifone dello studio",
             "Spegni il termosifone dello studio se fa caldo",
             "Spegni il termosifone dello studio?",
@@ -172,9 +172,9 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
         satellite = SatelliteInfo(entity_id="assist_satellite.studio", area_id="studio")
         state.hass_info.satellites[satellite.entity_id] = "Studio"
         agent = ConversationCoordinator(state)
-        rooms = {"studio": "studio", "studio Blu": "studio_blu", "bagno": "bagno",
+        rooms = {"studio": "studio", "studio Hobby": "studio_hobby", "bagno": "bagno",
                  "corridoio": "corridoio", "camera": "camera_da_letto", "salone": "soggiorno"}
-        for room in set(rooms.values()) - {"studio", "studio_blu"}:
+        for room in set(rooms.values()) - {"studio", "studio_hobby"}:
             state.geometry.entity_areas["climate." + room] = room
         for verb, action in (("Accendi", "on"), ("Spegni", "off")):
             for noun in ("termosifone", "riscaldamento"):
@@ -203,7 +203,7 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
         inventory = state.hass_info.catalog_entities
         inventory["switch.riscaldamento"] = Entity("switch.riscaldamento", "Riscaldamento")
         agent = ConversationCoordinator(state)
-        for reply in ("Lo studio o lo studio Blu", "La luce dello studio", "Lo studio?"):
+        for reply in ("Lo studio o lo studio Hobby", "La luce dello studio", "Lo studio?"):
             await agent.handle(reply, "Spegni riscaldamento", "it", dry_run=True)
             result = await agent.handle(reply, reply, "it", dry_run=True)
             self.assertFalse(result.calls, reply)
@@ -241,7 +241,7 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
     async def test_radiator_fills_only_missing_room_in_same_chat(self):
         state = heating()
         agent = ConversationCoordinator(state)
-        for reply, room in (("Lo studio.", "studio"), ("Dello Studio Blu", "studio_blu")):
+        for reply, room in (("Lo studio.", "studio"), ("Dello Studio Hobby", "studio_hobby")):
             with self.subTest(reply=reply):
                 question = await agent.handle(reply, "Spegni il termosifone.", "it", dry_run=True)
                 self.assertEqual(question.kind, "clarify")
@@ -282,7 +282,7 @@ class HeatingTests(unittest.IsolatedAsyncioTestCase):
         agent = ConversationCoordinator(state)
         for text, room, value in (
             ("Imposta il termosifone dello Studio a 22 gradi", "studio", 22),
-            ("Metti il termosifone in Studio Blu a 21,5 gradi.", "studio_blu", 21.5),
+            ("Metti il termosifone in Studio Hobby a 21,5 gradi.", "studio_hobby", 21.5),
         ):
             with self.subTest(text=text):
                 plan = await agent.handle(text, text, "it", dry_run=True)
