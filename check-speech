@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# No HA connection. Use only a temporary Compose project and synthetic speech.
+set -euo pipefail
+: "$SCRIPT_AGENT_CPU_IMAGE"
+export COMPOSE_PROJECT_NAME="hybrid-voice-check-$$"
+export HYBRID_SPEECH_MODE=managed COMPOSE_PROFILES=voice-it,voice-en
+export INSTALL_ITALIAN_SPEECH=true INSTALL_ENGLISH_SPEECH=true
+export PIPER_IP=piper-it PIPER_EN_IP=piper-en WYOMING_STT=tcp://whisper:10300
+export HYBRID_TTS_IT=18226 HYBRID_TTS_EN=18227 SCRIPT_AGENT_WYOMING_BIND=127.0.0.1
+export SCRIPT_AGENT_SECRETS_DIR
+SCRIPT_AGENT_SECRETS_DIR=$(mktemp -d)
+touch "$SCRIPT_AGENT_SECRETS_DIR"/{admin-token,hass-token,provider-credentials.json}
+compose() { docker compose --env-file script-agent/cpu.env.example -f script-agent/compose.cpu.yaml "$@"; }
+finish() {
+  if [ "$?" -ne 0 ]; then compose logs --tail 12 piper-en piper-it whisper; fi
+  compose down -v
+  unlink "$SCRIPT_AGENT_SECRETS_DIR/admin-token"
+  unlink "$SCRIPT_AGENT_SECRETS_DIR/hass-token"
+  unlink "$SCRIPT_AGENT_SECRETS_DIR/provider-credentials.json"
+  rmdir "$SCRIPT_AGENT_SECRETS_DIR"
+}
+trap finish EXIT
+compose up -d --wait --wait-timeout 600 piper-en piper-it whisper
+compose run --no-deps --pull never --rm -T script-agent /usr/src/.venv/bin/python - <<'PY'
+import asyncio
+from pathlib import Path
+from italian_stt import model_dir, _build_decoder
+from provision import install, synthesize
+from providers import ProviderConfig
+from stt import transcribe, AudioFormat
+from vosk_worker import Engine
+
+data = Path('/data')
+install(data)
+stt = ProviderConfig.load(data / 'providers.json').stt.primary
+decode = _build_decoder(model_dir(data), ('it', 'en'))
+assert decode.languages == {'it', 'en'}
+for language, phrase in [('en', 'turn on the kitchen light'), ('it', 'accendi la luce della cucina')]:
+    signal = asyncio.run(synthesize('piper-' + language, 10200, phrase))
+    audio = (signal.clip(-1, .9999) * 32768).astype('<i2').tobytes()
+    text = asyncio.run(transcribe(stt, audio, AudioFormat(), language))
+    result = decode(audio, language=language)
+    report = Engine(data / ('vosk-' + language), language).decode(audio, [phrase])
+    print(language, 'Whisper:', text, 'Parakeet:', result, 'Vosk:', report, flush=True)
+    assert text and report.get('phrases') == 1
+install(data)
+print('Cold install and model reuse OK')
+PY

@@ -45,6 +45,12 @@ jobs:
           docker compose --env-file script-agent/cpu.env.example -f script-agent/compose.cpu.yaml --profile '*' config -q
           bash -n hybrid
 
+      - name: Exercise English and Italian speech with synthetic audio
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          SCRIPT_AGENT_CPU_IMAGE: assist-hybrid:ci
+        run: ./check-speech
+
   distribution:
     needs: verify
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.0')
