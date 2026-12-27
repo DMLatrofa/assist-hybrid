@@ -26,6 +26,7 @@ from typing import Any, Protocol
 
 
 _SECRETS = set()
+_STT_HOSTS = {"stt_openai": "https://api.openai.com/v1", "stt_deepseek": "https://api.deepseek.com/v1"}
 _DEEPSEEK_CHAT = {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
 
 
@@ -69,9 +70,11 @@ def load_provider_credentials():
         if len(data) > 32768 or not isinstance(credentials, dict):
             raise ValueError()
         for role, entry in credentials.items():
-            if role not in ("tools", "chat", "chat_fallback", "stt_primary", "stt_fallback"):
+            if role not in ("tools", "chat", "chat_fallback", "stt_primary", "stt_fallback", *_STT_HOSTS):
                 raise ValueError()
             if not isinstance(entry, dict) or set(entry) != {"endpoint", "api_key"}:
+                raise ValueError()
+            if role in _STT_HOSTS and entry["endpoint"] != _STT_HOSTS[role]:
                 raise ValueError()
             if not all(isinstance(value, str) and 0 < len(value) <= 2048
                        and not any(char in value for char in "\r\n\0") for value in entry.values()):
@@ -144,7 +147,7 @@ class Profile:
             raise ValueError("Invalid profile")
         kind = raw.get("kind", "none")
         allowed = ("gemma", "api", "local") if role == "tools" else ("none", "api", "local")
-        if kind not in allowed:
+        if kind not in (*allowed, "chatgpt"):
             raise ValueError("Invalid provider kind")
         model = raw.get("model", "")
         endpoint = raw.get("endpoint", "")
@@ -154,6 +157,9 @@ class Profile:
             raise ValueError("Invalid provider fields")
         if type(timeout) is not int or not 1 <= timeout <= 120:
             raise ValueError("Timeout must be between 1 and 120 seconds")
+        if kind == "chatgpt":
+            if endpoint or key or not model.strip():
+                raise ValueError("ChatGPT uses plan sign-in and a model only")
         if kind in ("api", "local"):
             if not model.strip():
                 raise ValueError("Model required")
@@ -193,10 +199,10 @@ class ProviderConfig:
             raise ValueError("Chat fallback requires a primary chat provider")
         if tools.kind == "none":
             raise ValueError("Tool provider required")
-        if mode == "local" and any(p and p.kind == "api" for p in (tools, chat, fallback)):
+        if mode == "local" and any(p and p.kind in ("api", "chatgpt") for p in (tools, chat, fallback)):
             raise ValueError("Local mode cannot use API providers")
-        if mode == "api" and (tools.kind != "api" or chat.kind != "api"
-                              or (fallback and fallback.kind != "api")):
+        if mode == "api" and any(p and p.kind not in ("api", "chatgpt")
+                                 for p in (tools, chat, fallback)):
             raise ValueError("API mode requires API providers")
         stt = raw.get("stt", {})
         if not isinstance(stt, dict):
@@ -228,6 +234,11 @@ class ProviderConfig:
             if (profile.kind in ("api", "local") and entry
                     and entry["endpoint"].rstrip("/") == profile.endpoint):
                 key = entry["api_key"]
+            elif role in ("stt_primary", "stt_fallback") and profile.kind == "api":
+                slot = "stt_" + profile.protocol
+                entry = credentials.get(slot)
+                if entry and profile.endpoint == _STT_HOSTS.get(slot) == entry["endpoint"]:
+                    key = entry["api_key"]
             return replace(profile, api_key=key)
 
         return replace(
@@ -268,6 +279,14 @@ class ProviderConfig:
         if len(data) > 16384:
             raise ValueError("Provider configuration too large")
         return cls.parse(json.loads(data))
+
+
+def initial_providers():
+    """Only for a new deployment, before any provider settings exist."""
+    if os.getenv("HYBRID_START_CHATGPT") == "true":
+        profile = {"kind": "chatgpt", "model": "auto"}
+        return {"mode": "hybrid", "tools": profile.copy(), "chat": profile.copy()}
+    return {"mode": "local", "tools": {"kind": "gemma"}, "extended_history": True}
 
 
 # Only explicit informational questions can leave the action path. Unknown
@@ -416,6 +435,8 @@ def bounded_history(history, *, extended=False):
 class OpenAIProvider:
     def __init__(self, profile: Profile, transport=http_transport):
         self.profile, self.transport = profile, transport
+        if profile.kind == "chatgpt" and transport is http_transport:
+            raise ProviderError("ChatGPT requires a signed-in plan transport")
         self.tools = []
         self.extended_chat = False
 

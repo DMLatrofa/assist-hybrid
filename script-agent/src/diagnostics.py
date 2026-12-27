@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 
 _current_trace = ContextVar("diagnostic_trace", default=None)
-_PROVIDER_KINDS = {"gemma", "api", "local", "wyoming", "hassil"}
+_PROVIDER_KINDS = {"gemma", "api", "chatgpt", "local", "wyoming", "hassil"}
 _ISSUE_CODES = {
     "clock-unavailable", "unsupported-home-extra", "shopping-item-not-found", "shopping-item-ambiguous",
     "incomplete-batch", "unreviewed-actions",

@@ -1,0 +1,18 @@
+<section class="card" id="chatgpt">
+  <div class="card-body">
+    <h2>ChatGPT plan <small>Preview</small></h2>
+    <p>Use your plan for conversation and script tool requests. All users of this installation share the connected account's allowance. Selected text and tool definitions may be sent to OpenAI.</p>
+    <p>Speech uses a separate provider and billing. Connecting a plan does not enable cloud transcription.</p>
+    <div class="controls">
+      <button type="button" id="plan-connect">Continue with ChatGPT</button>
+      <button type="button" id="plan-models" hidden>Refresh models</button>
+      <button type="button" id="plan-disconnect" hidden>Sign out</button>
+      <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a>
+    </div>
+    <p id="plan-status" role="status"></p>
+    <dialog id="plan-welcome"><h2>ChatGPT connected</h2>
+      <p>Eligible requests using this profile count toward your ChatGPT plan. Manage usage and limits in ChatGPT settings.</p>
+      <form method="dialog"><button>Got it</button></form>
+    </dialog>
+  </div>
+</section>

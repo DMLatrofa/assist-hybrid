@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 ROLES = ("chat", "chat_fallback", "tools", "stt_primary", "stt_fallback")
+STT_HOSTS = {"openai": "https://api.openai.com/v1", "deepseek": "https://api.deepseek.com/v1"}
 IMAGE = "ghcr.io/dmlatrofa/assist-hybrid:v1.1.1"
 
 
@@ -84,6 +85,12 @@ def save(root, form):
         raise ValueError("Use at least 16 ASCII characters without outer spaces for the dashboard.")
     credentials = directory / "provider-credentials.json"
     values = json.loads(credentials.read_text()) if credentials.is_file() else {}
+    for name, endpoint in STT_HOSTS.items():
+        key = "stt_" + name
+        if form.get("remove_" + key):
+            values.pop(key, None)
+        elif form.get(key):
+            values[key] = dict(api_key=form[key], endpoint=endpoint)
     for role in ROLES:
         if form.get("remove_" + role):
             values.pop(role, None)
@@ -106,14 +113,20 @@ def save(root, form):
         raise ValueError("Use a regular user with Docker access.")
     discovery = form.get("discovery") == "on"
     prebuilt = form.get("image") == "prebuilt"
+    plan = form.get("chatgpt") == "on"
+    if prebuilt and (plan or any("stt_" + name in values for name in STT_HOSTS)):
+        raise ValueError("Choose Build from this checkout for ChatGPT and speech provider keys.")
+    cfg["HYBRID_START_CHATGPT"] = str(plan).lower()
     if prebuilt and (uid, gid) != (1000, 1000):
         raise ValueError("Build locally to match the owner of the secret files.")
+    keep_speech_libs = cfg.get("SCRIPT_AGENT_WITH_PARAKEET", "true") if (root/"cpu.env").exists() else "false"
     cfg.update(SCRIPT_AGENT_HASS_API=ha, SCRIPT_AGENT_UID=str(uid), SCRIPT_AGENT_GID=str(gid),
                SCRIPT_AGENT_CPU_IMAGE=IMAGE if prebuilt else "assist-hybrid:live-cpu",
                SCRIPT_AGENT_WEB_PORT=number("dashboard", 1024), SCRIPT_AGENT_WYOMING_BIND=local_ip(form.get("bind", "")),
                SCRIPT_AGENT_WYOMING_PORT=number("bridge", 1024), SCRIPT_AGENT_CPUS=number("cpus", 1, 128),
                SCRIPT_AGENT_N_THREADS=number("threads", 1, 128), SCRIPT_AGENT_MEMORY=number("memory", 2, 256)+"g",
-               SCRIPT_AGENT_ALLOW_MODEL_DOWNLOAD="true", SCRIPT_AGENT_WITH_PARAKEET="true",
+               SCRIPT_AGENT_ALLOW_MODEL_DOWNLOAD="true",
+               SCRIPT_AGENT_WITH_PARAKEET=keep_speech_libs if form.get("speech") == "text" else "true",
                HYBRID_START_RESTRICTED=str(not discovery).lower(), HYBRID_DISCOVERY=str(discovery).lower())
     mode = form.get("speech")
     if mode not in ("managed", "external", "text"):
@@ -192,13 +205,19 @@ form:not(:has(option[value=managed]:checked)) .managed,form:not(:has(option[valu
         body += '<div class="external">'+field("piper_"+lang,"Piper IP",cfg.get(prefix+"_IP",""))+field("port_"+lang,"Piper port",cfg.get(prefix+"_PORT","10200"))+'</div></div>'
     body += '</div><div class="external pair">'+field("stt","Wyoming STT IP",speech.hostname or "")+field("stt_port","STT port",str(speech.port or 10300))+'</div>'
     body += '<p>Speech setup downloads Parakeet and Vosk. The managed option downloads additional voices and a multilingual Whisper model. Skipping provisioning keeps installed models.</p></section>'
+    body += '<section><h2>Conversation and script tools</h2>'
+    body += check("chatgpt", "Start a new installation with ChatGPT instead of Gemma", cfg.get("HYBRID_START_CHATGPT") == "true")
+    body += '<p>Choose Build from this checkout. Sign in under Settings after startup. For a small host, skip speech installation and choose an STT API in Settings. Existing profiles are preserved.</p></section>'
     body += '<section><h2>3 &nbsp; Container</h2><select name="image" aria-label="Docker image">'
     if prebuilt:
         body += option("prebuilt","Use the published CPU image",published)
     body += option("build","Build from this checkout",not published)+'</select><div class="pair">'
     body += field("dashboard","Local dashboard port",get("WEB_PORT"))+field("cpus","CPU limit",get("CPUS"))
     body += field("threads","Model threads",get("N_THREADS"))+field("memory","Memory limit (GiB)",get("MEMORY").rstrip("g"))+'</div></section>'
-    body += '<details><summary>Optional provider keys</summary><p>Leave both fields empty to keep a key. Match each URL to the provider in Settings. Keys are never returned by this page.</p>'
+    body += '<section><h2>Optional speech API keys</h2><p>Choose Build from this checkout. Save one or both keys here, then select the primary and fallback in dashboard Settings. Each key works only with its own speech provider. Blank fields keep saved keys.</p>'
+    for name, title in (("openai", "OpenAI GPT-Transcribe"), ("deepseek", "DeepSeek ASR")):
+        body += password("stt_"+name, title+" API key") + check("remove_stt_"+name, "Remove saved "+title+" key")
+    body += '</section><details><summary>Advanced provider keys</summary><p>Leave both fields empty to keep a key. Match each URL to the provider in Settings. A matching role key takes priority over a speech provider key.</p>'
     for role in ROLES:
         body += "<h3>"+role.replace("_", " ").title()+"</h3>"+field("url_"+role,"HTTPS endpoint")+password(role,"API key")+check("remove_"+role,"Remove saved key")
     return body+'</details><p>Saving updates local files. Start or recreate the containers separately with <code>./hybrid up</code>.</p><button>Save configuration</button></form></html>'

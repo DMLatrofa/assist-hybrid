@@ -16,7 +16,7 @@ from zipfile import ZipFile
 
 import numpy as np
 from italian_stt import MODEL_FILES, PROMPTS, _build_decoder, model_dir, verify_model
-from providers import ProviderConfig, _is_lan
+from providers import ProviderConfig, _is_lan, initial_providers
 import vosk_worker
 
 PARAKEET = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
@@ -172,12 +172,14 @@ def requested_languages():
 
 
 def install(data, languages=None):
+    cfg = data / "providers.json"
+    if cfg.exists() and ProviderConfig.load(cfg).stt.primary.kind == "api":
+        return
     import sherpa_onnx  # noqa: F401
     if platform.machine() != "x86_64":
         raise RuntimeError("The bundled Vosk installer requires Linux x86-64")
-    cfg = data / "providers.json"
-    initial = {"mode": "local", "tools": {"kind": "gemma"}, "extended_history": True,
-               "stt": {"primary": {"kind": "wyoming", "endpoint": os.getenv("WYOMING_STT", "")}}}
+    initial = initial_providers()
+    initial["stt"] = {"primary": {"kind": "wyoming", "endpoint": os.getenv("WYOMING_STT", "")}}
     existing = cfg.exists()
     raw = json.loads(cfg.read_text()) if existing else initial
     managed = os.getenv("HYBRID_SPEECH_MODE") in ("managed", "external")

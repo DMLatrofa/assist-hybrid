@@ -17,3 +17,5 @@ data/
 backups/
 
 **/script-bindings.json
+
+**/chatgpt-session.json

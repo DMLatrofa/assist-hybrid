@@ -176,6 +176,15 @@ class AskFirstTests(unittest.IsolatedAsyncioTestCase):
         self.provider.assert_not_awaited()
         self.assertEqual(self.runtime.vault.size, 0)
 
+    async def test_openai_also_waits_for_failed_clarification(self):
+        self.runtime.config = SttConfig(SttProfile(kind="wyoming"), SttProfile(
+            kind="api", endpoint="https://api.openai.com/v1", model="gpt-transcribe"))
+        self.assertEqual((await self.say(disagree())).kind, "clarify")
+        self.provider.assert_not_awaited()
+        await self.say(disagree("accendi studio", "accendi stud"), "b")
+        self.assertEqual([x.args[1] for x in self.provider.await_args_list], [self.first, self.second])
+        self.assertTrue(all(x.args[0].protocol == "openai" for x in self.provider.await_args_list))
+
     async def test_two_uncertain_related_turns_recover_one_pair_only(self):
         first = await self.say(disagree())
         self.assertEqual(first.kind, "clarify")

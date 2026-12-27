@@ -460,8 +460,11 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             seen["authorization"] = request.headers.get("Authorization")
             fields = await request.post()
             seen["model"] = fields["model"]
+            seen["lang"] = [(k, v) for k, v in fields.items() if k.startswith("language")]
             with wave.open(io.BytesIO(fields["file"].file.read())) as wav:
                 seen["pcm"] = wav.readframes(wav.getnframes())
+            if not any(seen["pcm"]):
+                return web.json_response({"text": ""})
             return web.json_response([] if seen["pcm"] == b"bad!" else {"text": "test remoto simulato"})
         app = web.Application()
         app.router.add_post("/v1/audio/transcriptions", handler)
@@ -475,7 +478,16 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                         "model": "fixture", "api_key": "test-only"})
             self.assertEqual(await transcribe(profile, b"abcd", AudioFormat(), "it"),
                              "test remoto simulato")
-            self.assertEqual(seen, {"authorization": "Bearer test-only", "model": "fixture", "pcm": b"abcd"})
+            self.assertEqual(seen, {"authorization": "Bearer test-only", "model": "fixture", "pcm": b"abcd",
+                                    "lang": [("language", "it")]})
+            from dataclasses import replace
+            profile = replace(profile, model="gpt-transcribe")
+            for locale in ("en_US", "it-IT"):
+                await transcribe(profile, b"abcd", AudioFormat(), locale)
+                self.assertEqual(seen["lang"], [("languages[]", locale[:2])])
+            self.assertEqual(await transcribe(profile, bytes(4), AudioFormat(), "it", probe=True), "")
+            with self.assertRaises(SttError):
+                await transcribe(profile, bytes(4), AudioFormat(), "it")
             with self.assertRaises(SttError):
                 await transcribe(profile, b"bad!", AudioFormat(), "it")
         finally:

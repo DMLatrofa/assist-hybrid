@@ -9,6 +9,11 @@
 .settings-form { display: flex; align-items: end; gap: 0.75rem; flex-wrap: wrap; }
 .settings-form label { display: grid; gap: 0.35rem; font-weight: 600; }
 .settings-form input { width: 8rem; padding: 0.5rem 0.6rem; border-radius: 7px; font: inherit; }
+#provider-form [hidden], #chatgpt [hidden] {display:none}
+#provider-profiles fieldset {margin:.8rem 0; border:1px solid var(--border); border-radius:10px; min-width:0}
+#provider-profiles .controls {margin:.6rem 0}
+#provider-profiles input, #provider-profiles select {max-width:100%; padding:.45rem}
+#plan-connect {background:#111;color:white;border:1px solid #888}
 .prompt-form { display: grid; gap: 1rem; }
 .prompt-form label { display: grid; gap: 0.35rem; font-weight: 600; }
 .prompt-form textarea {
@@ -29,16 +34,17 @@
 
 {% block content %}
 {% if provider_enabled %}
+{% if chatgpt_enabled %}{% include "chatgpt.html" %}{% endif %}
 <section class="card">
   <div class="card-body">
     <h2>Provider profiles</h2>
     {% if speech_languages %}
     <p><strong>Local Parakeet active · {{ speech_languages|join(', ')|upper }}</strong> for short voice requests.
-    When two readings disagree, Assist asks for clarification first. With DeepSeek fallback enabled,
+    When two readings disagree, Assist asks for clarification first. With an API fallback enabled,
     it can send both recordings if the same request remains unclear. Local Wyoming remains available.
     Diagnostics shows which engine supplied the transcript.</p>
     {% endif %}
-    <p class="muted">STT API profiles explicitly send speech to the selected endpoint. Fallback retains up to 30 seconds per turn temporarily. Changes take effect after restart. A chat fallback requires a primary chat provider. API connection tests may incur charges.</p>
+    <p class="muted">A primary STT API receives every recording. A fallback STT API receives both recordings only after an unsuccessful clarification. Choose Hybrid or API only for cloud profiles. Fallback retains up to 30 seconds per turn temporarily. Changes take effect after restart. A chat fallback requires a primary chat provider. API connection tests may incur charges.</p>
     <form id="provider-form" class="prompt-form">
       <label>Mode <select id="provider-mode"><option value="local">Local</option><option value="hybrid">Hybrid</option><option value="api">API only</option></select></label>
       <div id="provider-profiles"></div>
@@ -199,14 +205,20 @@ effective runtime configuration.</p>
     if (!response.ok) throw new Error(data.error || "Request failed");
     return data;
   }
+  const planEnabled = {{ chatgpt_enabled|default(false)|tojson }};
+  let planModels = [];
+  const modelViews = [];
+  {% if chatgpt_enabled %}{% include "chatgpt.js" %}{% endif %}
   function show(config, keysManaged) {
+    modelViews.length = 0;
     document.getElementById("provider-mode").value = config.mode;
     document.getElementById("extended-history").checked = config.extended_history === true;
     container.replaceChildren();
     for (const role of ["tools", "chat", "chat_fallback", "stt_primary", "stt_fallback"]) {
       const group = document.createElement("fieldset");
       const legend = document.createElement("legend");
-      legend.textContent = role;
+      legend.textContent = {tools:"Script tool calling", chat:"Conversation", chat_fallback:"Conversation fallback",
+        stt_primary:"Primary speech recognition", stt_fallback:"Speech after clarification"}[role];
       group.append(legend);
       const values = (role.startsWith("stt_") ? config.stt?.[role.slice(4)] : config[role]) || {};
       fields[role] = {};
@@ -242,6 +254,80 @@ effective runtime configuration.</p>
         fields[role][key] = input;
         label.append(input); group.append(label, document.createElement("br"));
       }
+      const f = fields[role];
+      if (role.startsWith("stt_")) {
+        const presets = document.createElement("div");
+        presets.className = "controls";
+        for (const [protocol, title, endpoint, model] of [
+          ["deepseek", "DeepSeek ASR", "https://api.deepseek.com/v1", ""],
+          ["openai", "OpenAI GPT-Transcribe", "https://api.openai.com/v1", "gpt-transcribe"]
+        ]) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = title;
+          btn.addEventListener("click", () => {
+            if (f.endpoint.value !== endpoint) f.api_key.value = "";
+            f.kind.value = "api"; f.protocol.value = protocol;
+            f.endpoint.value = endpoint; f.model.value = model;
+            f.clear_key.checked = false;
+            f.endpoint.dispatchEvent(new Event("input"));
+            f.kind.dispatchEvent(new Event("change"));
+          });
+          presets.append(btn);
+        }
+        legend.after(presets);
+        function updateSpeech() {
+          const api = f.kind.value === "api";
+          f.protocol.parentElement.hidden = !api;
+          f.model.parentElement.hidden = f.kind.value === "none" || (api && f.protocol.value === "deepseek");
+          f.endpoint.parentElement.hidden = f.kind.value === "none";
+          f.api_key.parentElement.hidden = !api;
+          f.clear_key.parentElement.hidden = !api || keysManaged;
+          if (!api) f.api_key.value = "";
+          if (api && f.protocol.value === "deepseek") f.model.value = "";
+        }
+        f.kind.onchange = f.protocol.onchange = updateSpeech;
+        updateSpeech();
+      } else if (planEnabled) {
+        f.kind.add(new Option("ChatGPT plan", "chatgpt"));
+        f.kind.value = values.kind || "none";
+        const model = document.createElement("select");
+        const label = document.createElement("label");
+        label.textContent = "Using ChatGPT plan · Model";
+        label.append(model);
+        f.model.parentElement.after(label);
+        function updatePlan() {
+          const active = f.kind.value === "chatgpt";
+          label.hidden = !active;
+          for (const key of ["model", "endpoint", "api_key", "clear_key"]) f[key].parentElement.hidden = active;
+          if (active) {
+            f.endpoint.value = f.api_key.value = "";
+            f.clear_key.checked = false;
+            f.model.value = model.value;
+          }
+        }
+        function refresh() {
+          const slug = model.value || (values.kind === "chatgpt" && values.model) || "auto";
+          model.replaceChildren(new Option("Automatic · first available model", "auto"));
+          for (const m of planModels) model.add(new Option(m.name, m.slug));
+          if (slug !== "auto" && !planModels.some(m => m.slug === slug)) model.add(new Option(slug + " (unavailable)", slug));
+          model.value = slug;
+          updatePlan();
+        }
+        modelViews.push(refresh);
+        model.onchange = updatePlan;
+        f.kind.onchange = () => {
+          if (!label.hidden && f.kind.value !== "chatgpt") f.model.value = "";
+          updatePlan();
+        };
+        refresh();
+      }
+      f.endpoint.oninput = () => {
+        if (f.endpoint.value.replace(/\/+$/, "") !== values.endpoint) {
+          f.api_key.value = "";
+          f.api_key.placeholder = keysManaged ? "Check key in setup" : "Enter a new key";
+        }
+      };
       const test = document.createElement("button");
       test.type = "button"; test.textContent = "Test saved connection";
       test.addEventListener("click", async () => {
@@ -278,6 +364,9 @@ effective runtime configuration.</p>
     }
     config.stt = {primary: config.stt_primary, fallback: config.stt_fallback};
     delete config.stt_primary; delete config.stt_fallback;
+    if (config.mode === "local" && Object.values(fields).some(f => ["api","chatgpt"].includes(f.kind.value))) {
+      status.textContent = "Choose Hybrid or API only to enable remote providers."; return;
+    }
     if (config.chat.kind === "none" && config.chat_fallback.kind !== "none") {
       status.textContent = "Select a primary chat provider before adding a fallback."; return;
     }

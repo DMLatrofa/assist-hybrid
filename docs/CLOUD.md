@@ -1,0 +1,34 @@
+# ChatGPT and speech APIs
+
+This preview requires a **build from this checkout**. The v1.1.1 prebuilt image predates the new settings. Local processing is still the default. Turning on a cloud provider changes which data leaves the home.
+
+| Profile | Conversation | Script tools | Primary speech | After a failed clarification |
+| --- | --- | --- | --- | --- |
+| Keep audio local | ChatGPT plan | Gemma | Local Wyoming stack | None |
+| Cloud on a small host | ChatGPT plan | ChatGPT plan | DeepSeek ASR | OpenAI GPT-Transcribe |
+| Reverse the speech providers | ChatGPT plan | ChatGPT plan | OpenAI GPT-Transcribe | DeepSeek ASR |
+| Keep the local first pass | Any configured chat | Gemma or ChatGPT plan | Local Wyoming stack | Either speech API |
+
+Each row is an example. Pick the providers independently. The [ChatGPT plan integration](https://developers.openai.com/siwc/token-sharing-open-source) is in preview. [Audio and transcription are separate](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). Use a paid speech API key or keep speech local. Both API presets accept English and Italian audio.
+
+## New installation on a small host
+
+1. Follow the [deployment guide](DEPLOYMENT.md) and run `./hybrid setup`. Choose **Build from this checkout**, **Start a new installation with ChatGPT instead of Gemma** and **Skip speech installation**. This skips the local model downloads. The image build still compiles llama.cpp. Existing provider profiles take precedence over first-start choices.
+2. Under **Optional speech API keys**, enter one or both credentials. Leave an existing key blank to retain it. Save and run `./hybrid up`. Use a Home Assistant TTS provider for spoken replies.
+3. Open the dashboard using `http://127.0.0.1:15026/settings`. For a remote Docker host, first run `ssh -N -L 15026:127.0.0.1:15026 user@docker-host` on your computer. Adjust the ports if needed. The OAuth return address must use the numeric loopback address in the browser. Keep the dashboard private.
+4. Choose **Continue with ChatGPT** and authorize plan usage. The installation uses one account registration. Anyone using the enabled profiles can consume that account's quota. Review [usage and credit limits](https://chatgpt.com/settings/usage). **Refresh models** fetches choices for that account. Automatic uses the first visible model in the saved list. Pick a specific model for predictable routing.
+5. Under **Provider profiles**, choose **Hybrid** or **API only**. Select **ChatGPT plan** independently for **Conversation** and **Script tool calling**. API-only mode requires remote providers for both roles. A separate conversation fallback is optional. Configure one only if you want to send requests to it when the first provider fails.
+6. For **Primary speech recognition** choose **DeepSeek ASR** or **OpenAI GPT-Transcribe**. You can select the other preset under **Speech after clarification**, or choose **none**. Save profiles. Check the key indicator for each API. **Test saved connection** sends synthetic silence or a short text request and may incur charges. It cannot verify recognition quality.
+7. Run `./hybrid up` to apply the saved profiles. Recreating the service clears chats and recordings in memory. Configure the [Home Assistant bridge](DEPLOYMENT.md) as the pipeline's STT and conversation agent. Start with a read-only question.
+
+## Existing installations
+
+Back up settings before updating. Select the local build in setup and keep the existing speech installation for local recognition. In Settings, change only the roles you want to move. A mixed installation needs **Hybrid** mode. To avoid running the separate Whisper and Piper containers when switching to API speech, stop those services and choose **Skip speech installation** in setup. Confirm that your pipeline has another TTS provider first.
+
+**My home** keeps direct device commands and validation local. The script tool provider proposes calls for script routing. Home Assistant continues to execute validated actions. ChatGPT receives the text, relevant history, instructions and tool definitions for requests routed to it. Alias configuration can include catalog search results. The optional DeepSeek home summaries setting remains specific to DeepSeek.
+
+## Data and credentials
+
+- A primary speech API receives every spoken request through the bridge. The second speech service can receive both recordings when a clarification remains unresolved. It does not automatically retry every outage. Voice trials require local primary STT.
+- The installer stores `stt_openai` and `stt_deepseek` in the private mounted credentials file. Switching presets changes which key is used. Each key is bound to the corresponding speech protocol and official endpoint. A matching advanced role credential takes priority. Custom endpoints need their own role key. See [OpenAI transcription](https://developers.openai.com/api/docs/guides/speech-to-text) and [DeepSeek ASR](https://api-docs.deepseek.com/guides/asr/).
+- OAuth credentials stay in the private data volume in `chatgpt-session.json`. Run one instance per volume. Settings backups exclude these credentials and the mounted secrets. Sign in again after restoring onto a new host. **Sign out** clears the local tokens and attempts remote revocation. Check ChatGPT settings if revocation could not be confirmed.

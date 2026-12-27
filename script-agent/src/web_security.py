@@ -147,7 +147,8 @@ def install_admin_security(app, token):
     def protect_response(response):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Referrer-Policy"] = ("no-referrer" if request.endpoint == "chatgpt_callback"
+                                               else "same-origin")
         response.headers["Content-Security-Policy"] = (
             f"default-src 'self'; script-src 'nonce-{g.admin_nonce}'; "
             "style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; "

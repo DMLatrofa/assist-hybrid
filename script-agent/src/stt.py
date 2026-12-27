@@ -180,6 +180,11 @@ class SttProfile:
             protocol = "openai"
         return cls(kind, endpoint, model, timeout, key, protocol)
 
+    @property
+    def clarify_disagreement(self):
+        return self.kind == "api" and (self.protocol == "deepseek"
+                                       or self.endpoint == "https://api.openai.com/v1")
+
     def public(self):
         return {"kind": self.kind, "endpoint": self.endpoint, "model": self.model,
                 "timeout": self.timeout, "has_key": bool(self.api_key), "protocol": self.protocol}
@@ -232,7 +237,7 @@ class SttUnavailable(SttError):
     """Transport or service outage, distinct from an unusable transcription."""
 
 
-async def transcribe(profile, audio, fmt, language):
+async def transcribe(profile, audio, fmt, language, *, probe=False):
     if not fmt.valid() or not audio or len(audio) > MAX_AUDIO or len(audio) % 2:
         raise SttError("Invalid audio")
     try:
@@ -274,7 +279,8 @@ async def transcribe(profile, audio, fmt, language):
                 if profile.protocol == "openai":
                     form.add_field("model", profile.model)
                     if language:
-                        form.add_field("language", language.split("-")[0])
+                        field = "languages[]" if profile.model == "gpt-transcribe" else "language"
+                        form.add_field(field, speech_language(language))
                 headers = {"Authorization": "Bearer " + profile.api_key} if profile.api_key else {}
                 connector = aiohttp.TCPConnector(resolver=ProviderResolver(False), use_dns_cache=False)
                 async with aiohttp.ClientSession(connector=connector, trust_env=False) as client:
@@ -291,7 +297,7 @@ async def transcribe(profile, audio, fmt, language):
                                 raise SttError("STT response too large")
                         payload = json.loads(data)
                         result = payload.get("text") if isinstance(payload, dict) else None
-                        if isinstance(result, str) and result.strip():
+                        if isinstance(result, str) and (probe or result.strip()):
                             return result.strip()[:4000]
     except (OSError, TimeoutError, aiohttp.ClientConnectionError):
         raise SttUnavailable("STT unavailable") from None
@@ -430,7 +436,7 @@ class SttRuntime:
                            for v in result.readings):
                         result = ""
                     elif trace.get("heating_question") or (
-                            fallback and fallback.kind == "api" and fallback.protocol == "deepseek"):
+                            fallback and fallback.clarify_disagreement):
                         # The reference, not the user-visible text, conveys uncertainty.
                         # Neither reading belongs in the normal diagnostic log or on Wyoming.
                         trace["disagreement"] = result

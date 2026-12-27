@@ -57,6 +57,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(cfg["INSTALL_ITALIAN_SPEECH"], "false")
         setup_web.save(self.root, dict(self.form, speech="text", token="", admin=""))
         self.assertEqual(setup_web.settings(self.root)["INSTALL_ENGLISH_SPEECH"], "false")
+        self.assertEqual(setup_web.settings(self.root)["SCRIPT_AGENT_WITH_PARAKEET"], "true")
 
     def test_validation_precedes_writes(self):
         for changed in (dict(ha="http://8.8.8.8"), dict(bind="0.0.0.0"), dict(threads="2\nX=bad"),
@@ -66,3 +67,18 @@ class SetupTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 setup_web.save(self.root, dict(self.form, **changed))
             self.assertFalse((self.root/"cpu.env").exists())
+
+    def test_chatgpt_bootstrap_and_mounted_stt_keys(self):
+        import json
+        setup_web.save(self.root, dict(self.form, image="build", speech="text", chatgpt="on",
+            stt_openai="example-primary",
+            stt_deepseek="example-fallback"))
+        cfg = setup_web.settings(self.root)
+        self.assertEqual(cfg["HYBRID_START_CHATGPT"], "true")
+        self.assertEqual(cfg["COMPOSE_PROFILES"], "")
+        self.assertEqual(cfg["SCRIPT_AGENT_WITH_PARAKEET"], "false")
+        keys = json.loads((self.root/".deployment/provider-credentials.json").read_text())
+        self.assertEqual(keys["stt_openai"]["endpoint"], "https://api.openai.com/v1")
+        self.assertEqual(keys["stt_deepseek"]["endpoint"], "https://api.deepseek.com/v1")
+        self.assertNotIn("example-primary", setup_web.page(self.root))
+        self.assertNotIn("example-fallback", str(cfg))

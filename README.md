@@ -4,6 +4,8 @@
 
 A local-first conversation agent for Home Assistant. Try it in English or Italian with a simulated home before connecting your own devices. **English and Italian use the same local speech stack** with a shared Parakeet model, language-specific Vosk checks and Wyoming fallback.
 
+**Cloud options in this checkout** · [Use a ChatGPT plan for conversation and script tools, and choose DeepSeek or OpenAI for speech](docs/CLOUD.md). The preview requires a local image build. Speech APIs use separate credentials.
+
 ## Start with the dashboard
 
 On a Linux x86-64 Docker host, clone this repository and run `./hybrid setup`. Open the temporary link shown in the terminal. Configure Home Assistant, CPU limits, credentials and the speech stack in the browser. Run `./hybrid up`, then open [My home](http://127.0.0.1:15026/house) with your dashboard password. New installations offer automatic discovery with either the published image or a local build. Review your Assist exposure in Home Assistant before connecting a microphone. Existing manual profiles retain their selection. [Deployment instructions](docs/DEPLOYMENT.md) cover remote access, speech services and bridge installation.

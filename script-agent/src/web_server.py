@@ -219,6 +219,10 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
         admin_token = read_secret("SCRIPT_AGENT_ADMIN_TOKEN")
     protect_secrets([admin_token])
     install_admin_security(flask_app, admin_token)
+    plan = getattr(state, "chatgpt_plan", None)
+    if plan is not None:
+        from chatgpt_web import install
+        install(flask_app, plan)
     provider_credentials = getattr(state, "provider_credentials", None)
 
     fixture: Optional[Fixture] = None
@@ -391,8 +395,13 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                     candidate = candidate.with_file_credentials({})
                 candidate.save(path)
                 state.configuration_revision += 1
-            return jsonify({**provider_response(candidate),
-                            "message": "Saved. Restart to activate provider changes."})
+            saved = provider_response(candidate)
+            missing = any(p and p["kind"] == "api" and not p["has_key"]
+                          and p["endpoint"] in ("https://api.openai.com/v1", "https://api.deepseek.com/v1")
+                          for p in saved["config"]["stt"].values())
+            message = ("Saved. Configure the missing speech key before restarting." if missing else
+                       "Saved. Restart to activate provider changes.")
+            return jsonify({**saved, "message": message})
         except (ValueError, OSError, TypeError):
             return jsonify({"error": "Invalid settings or unable to save"}), 400
 
@@ -414,17 +423,18 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                     raise ValueError()
                 # Explicit test sends one second of synthetic silence only.
                 try:
-                    asyncio.run(transcribe(profile, bytes(32000), AudioFormat(), "it"))
+                    asyncio.run(transcribe(profile, bytes(32000), AudioFormat(), "it", probe=True))
                 except SttError:
                     return jsonify({"error": "STT failed or returned no speech"}), 400
-                return jsonify({"message": "STT connection succeeded."})
+                return jsonify({"message": "STT endpoint accepted synthetic audio."})
             if role not in ("tools", "chat", "chat_fallback"):
                 raise ValueError()
             profile = getattr(config, role)
-            if not profile or profile.kind not in ("api", "local"):
+            if not profile or profile.kind not in ("api", "local", "chatgpt"):
                 raise ValueError()
             # This explicit test may incur provider charges. It sends no HA data.
-            OpenAIProvider(profile).chat("Rispondi OK.", [])
+            backend = plan.provider(profile) if plan is not None else OpenAIProvider(profile)
+            backend.chat("Reply OK.", [])
             return jsonify({"message": "Connection succeeded."})
         except (ValueError, OSError, ProviderError):
             return jsonify({"error": "Connection failed or provider not configured"}), 400
@@ -460,6 +470,7 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
             model=model,
             speech_languages=sorted(getattr(getattr(state, "stt_runtime", None), "languages", ())),
             provider_enabled=hasattr(state, "provider_path"),
+            chatgpt_enabled=plan is not None,
             remote_model=isinstance(state.recognizer, __import__("providers").ToolAdapter),
             context_mode="fixed" if state.recognizer.n_ctx is not None else "automatic",
             max_tokens_source=(

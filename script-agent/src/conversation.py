@@ -1003,7 +1003,7 @@ class ConversationCoordinator:
         if getattr(getattr(self.state, "provider_config", None), "deepseek_home_context", False):
             # A DeepSeek reply may contain a private summary. Do not copy it to
             # an unrelated remote tool provider.
-            if self.state.provider_config.tools.kind == "api":
+            if self.state.provider_config.tools.kind in ("api", "chatgpt"):
                 history = [t for t in history if t["kind"] != "chat"]
         recognizer = self.state.recognizer
         catalog = self._catalog()
@@ -1926,7 +1926,7 @@ class ConversationCoordinator:
         try:
             corrected, timings = await runtime.correct(conversation_id, turns, language)
         except SttUnavailable:
-            if not (runtime.accelerator and provider.kind == "api" and provider.protocol == "deepseek"
+            if not (runtime.accelerator and provider.clarify_disagreement
                     and runtime.config.primary.kind == "wyoming"):
                 raise
             # One local recovery on outage. Never retry a rejected interpretation.

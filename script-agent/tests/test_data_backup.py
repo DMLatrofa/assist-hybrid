@@ -68,7 +68,7 @@ class DataBackupTests(unittest.TestCase):
             "instructions/skills/music.md": b"Instructions for queries about music\n",
         }
         private_or_volatile = (
-            "hass-token", "admin-token", "provider-credentials.json", "cpu.env",
+            "hass-token", "admin-token", "provider-credentials.json", "chatgpt-session.json", "cpu.env",
             "llama_state.bin", "cache/file", "sample.wav", "state/audio.pcm",
             "parakeet-it/enabled", "parakeet-it/italiano.npy",
             "instructions/.edit-token", "instructions/skills/recording.wav",

@@ -16,6 +16,7 @@ from wyoming.server import AsyncServer
 
 import overrides
 import automatic_home
+from chatgpt_plan import ChatGPTPlan
 from const import BASE_DIR, AppState
 from diagnostics import Diagnostics
 from gemma4_recognizer import (
@@ -26,7 +27,7 @@ from gemma4_recognizer import (
     validate_prompts,
 )
 from providers import (ChatRouter, CredentialFormatter, OpenAIProvider, ProviderConfig,
-                       ToolAdapter, load_provider_credentials, protect_secrets)
+                       ToolAdapter, initial_providers, load_provider_credentials, protect_secrets)
 from stt import SttRuntime
 from italian_stt import load_italian_stt, model_dir
 from instructions import Instructions
@@ -49,7 +50,8 @@ def _log_arguments(args: argparse.Namespace) -> None:
     _LOGGER.debug("Arguments: %s", values)
 
 
-def make_recognizer(args, provider_config, instructions, system_prompt, user_prompt, all_overrides):
+def make_recognizer(args, provider_config, instructions, system_prompt, user_prompt, all_overrides,
+                    factory=OpenAIProvider):
     """Construct only the selected tool backend. Native imports remain lazy."""
     if provider_config.tools.kind == "gemma":
         _LOGGER.info(
@@ -75,7 +77,7 @@ def make_recognizer(args, provider_config, instructions, system_prompt, user_pro
         recognizer.instructions = instructions
         recognizer.allow_model_download = getattr(args, "allow_model_download", False)
     else:
-        recognizer = ToolAdapter(OpenAIProvider(provider_config.tools), instructions)
+        recognizer = ToolAdapter(factory(provider_config.tools), instructions)
 
     return recognizer
 
@@ -186,6 +188,8 @@ async def main() -> None:
             parser.error("Invalid Home Assistant API URL")
         protect_secrets([args.hass_token, admin_token, os.environ.get("HF_TOKEN", "")])
         provider_credentials = load_provider_credentials()
+        if not provider_path.exists() and os.getenv("HYBRID_START_CHATGPT") == "true":
+            ProviderConfig.parse(initial_providers()).save(provider_path)
         stored_config = ProviderConfig.load(provider_path)
         protect_secrets(stored_config.credentials())
         provider_config = stored_config.with_file_credentials(provider_credentials)
@@ -207,7 +211,8 @@ async def main() -> None:
         instructions.initialize()
     except OSError:
         _LOGGER.warning("Instruction directory is not writable")
-    chat_router = ChatRouter(provider_config, instructions)
+    plan = ChatGPTPlan(provider_path.parent)
+    chat_router = ChatRouter(provider_config, instructions, factory=plan.provider)
 
     _LOGGER.info("Loading scripts from Home Assistant")
     hass = HomeAssistant(token=args.hass_token, api_url=args.hass_api)
@@ -268,7 +273,7 @@ async def main() -> None:
             user_prompt = DEFAULT_USER_PROMPT
 
     recognizer = make_recognizer(args, provider_config, instructions, system_prompt,
-                                 user_prompt, all_overrides)
+                                 user_prompt, all_overrides, factory=plan.provider)
 
     # Single worker serializes all model access (live recognition + benchmark).
     llama_executor = ThreadPoolExecutor(max_workers=1)
@@ -301,6 +306,7 @@ async def main() -> None:
     state.provider_path = provider_path
     state.provider_credentials = provider_credentials
     state.instructions = instructions
+    state.chatgpt_plan = plan
     state.chat_router = chat_router
     state.alias_chat_scope = read_chat_scope(provider_path.with_name("alias-chat.json"))
     state.set_home_info(hass_info)

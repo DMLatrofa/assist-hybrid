@@ -109,6 +109,8 @@ The settings backup includes this private file. Never commit it or share the bac
 
 ## 6. Optional providers
 
+See [ChatGPT and speech APIs](CLOUD.md) for plan sign-in, a setup without local model downloads and separate OpenAI and DeepSeek transcription keys.
+
 Start in local mode. Hybrid mode can use a separate API for general questions. API mode needs both a tool provider and a chat provider. Configure endpoints and models under **Settings**. Supply credentials privately in `script-agent/.deployment/provider-credentials.json`. Each entry has an endpoint matching the selected profile and an API key. Replace these placeholders locally.
 
 ```json
