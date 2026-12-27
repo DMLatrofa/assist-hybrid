@@ -27,20 +27,24 @@ def install(app, plan):
             if request.method == "GET":
                 return jsonify(plan.status())
             action = (request.get_json(silent=True) or {}).get("action")
-            if action == "connect":
+            if action in ("connect", "enable-plan"):
                 try:
                     uri = callback()
                 except ValueError:
                     return jsonify(error="Use http://127.0.0.1:PORT via the dashboard or an SSH tunnel."), 400
                 binding = secrets.token_urlsafe(32)
-                result = jsonify(url=plan.start(uri, binding))
+                result = jsonify(url=plan.start(uri, binding, reconsent=action == "enable-plan"))
                 result.set_cookie(cookie, binding, max_age=300, httponly=True, samesite="Lax",
                                   path="/auth/callback")
                 return result
             if action == "disconnect":
                 return jsonify(revoked=plan.sign_out(), **plan.status())
             if action == "models":
-                return jsonify(models=plan.models(), connected=True)
+                plan.models()
+                return jsonify(plan.status())
+            if action == "resume":
+                plan.resume()
+                return jsonify(plan.status())
             return jsonify(error="Unknown ChatGPT action."), 400
         except failures:
             return jsonify(error="Check ChatGPT sign-in, plan access and network connection."), 400
@@ -52,12 +56,12 @@ def install(app, plan):
         outcome = "error"
         try:
             if all(len(request.args.getlist(k)) == 1 for k in request.args):
-                first = plan.finish(request.args, callback(), request.cookies.get(cookie, ""))
-                outcome = "welcome" if first else "connected"
-                try:
-                    plan.models()
-                except failures:
-                    pass  # The dashboard can retry model discovery without a new login.
+                outcome = plan.finish(request.args, callback(), request.cookies.get(cookie, ""))
+                if outcome in ("welcome", "connected"):
+                    try:
+                        plan.models()
+                    except failures:
+                        pass  # The dashboard can retry model discovery without a new login.
         except failures:
             pass
         result = redirect(url_for("settings_page") + "#chatgpt-" + outcome, code=303)

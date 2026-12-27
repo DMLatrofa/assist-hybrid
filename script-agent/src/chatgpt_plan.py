@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -24,7 +25,33 @@ API = "https://api.openai.com/v1"
 TOKEN = AUTH + "/api/accounts/oauth/token"
 NEW = "dynamic_agent_client"
 SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+PLAN_SCOPES = {"resource.invoke", "chatgpt.tokens.use.direct"}
+INVALID_REFRESH = {"invalid_grant", "invalid_refresh_token", "token_expired",
+                   "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"}
+USAGE_LIMIT = "subscription_sharing_usage_limit_exceeded"
+USAGE_URL = "https://chatgpt.com/settings/usage"
 LIMIT = 2 ** 20
+
+
+class _SessionChanged(Exception):
+    pass
+
+
+class _UpstreamError(ProviderError):
+    def __init__(self, response, body):
+        body = body if isinstance(body, dict) else {}
+        error = body.get("error")
+        if isinstance(error, str):
+            code, param = error, None
+        else:
+            fields = error if isinstance(error, dict) else body
+            code, param = fields.get("code"), fields.get("param")
+        self.code = code if isinstance(code, str) else None
+        self.param = param if isinstance(param, str) else None
+        self.status = response.status_code
+        self.request_id = response.headers.get("x-request-id")
+        self.body_shape = tuple(k for k in ("error", "detail", "code") if k in body)
+        super().__init__(f"ChatGPT request failed (HTTP {self.status}).")
 
 
 def _check(condition):
@@ -36,15 +63,28 @@ def _client(timeout=10):
     return httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False)
 
 
+def _read_json(response):
+    data = bytearray()
+    for chunk in response.iter_bytes():
+        _check(len(data) + len(chunk) <= LIMIT)
+        data.extend(chunk)
+    return json.loads(data)
+
+
+def _http_error(response):
+    try:
+        body = _read_json(response)
+    except (ValueError, ProviderError):
+        body = None
+    return _UpstreamError(response, body)
+
+
 def _json(client, url, *, form=None, token=None):
     headers = {"Authorization": "Bearer " + token} if token else {}
     with client.stream("POST" if form else "GET", url, data=form, headers=headers) as response:
-        _check(response.status_code == 200)
-        data = bytearray()
-        for chunk in response.iter_bytes():
-            data.extend(chunk)
-            _check(len(data) <= LIMIT)
-        result = json.loads(data)
+        if response.status_code != 200:
+            raise _http_error(response)
+        result = _read_json(response)
         _check(isinstance(result, dict))
         return result
 
@@ -63,9 +103,14 @@ def _identity(client, token, client_id, nonce):
     return claims["sub"]
 
 
-def _credentials(tokens, old=None):
-    scopes = tokens["scope"].split() if "scope" in tokens else (old or {}).get("scopes", [])
-    _check({"resource.invoke", "chatgpt.tokens.use.direct"}.issubset(scopes))
+def _scopes(tokens, previous=()):
+    if "scope" not in tokens:
+        return previous
+    _check(isinstance(tokens["scope"], str))
+    return tokens["scope"].split()
+
+
+def _credentials(tokens, scopes, old=None):
     _check(tokens.get("token_type", "").lower() == "bearer")
     refresh = tokens.get("refresh_token", (old or {}).get("refresh_token"))
     access, ttl = tokens["access_token"], tokens["expires_in"]
@@ -95,8 +140,19 @@ def responses_payload(payload):
     return body
 
 
+def _reply(text, calls=None):
+    return {"choices": [{"message": {"content": text, "tool_calls": calls or []}}]}
+
+
 def _completed(response, allowed):
     _check(response["status"] == "completed" and isinstance(response["output"], list))
+    for item in response["output"]:
+        if item["type"] == "message" and item.get("status", "completed") == "completed":
+            for part in item["content"]:
+                if part["type"] == "refusal":
+                    refusal = part.get("refusal")
+                    _check(isinstance(refusal, str))
+                    return _reply(refusal.strip() or "ChatGPT declined this request.")
     text, calls = [], []
     for item in response["output"]:
         kind = item["type"]
@@ -116,11 +172,12 @@ def _completed(response, allowed):
         else:
             raise ProviderError("Unexpected ChatGPT output")
     _check(text or calls)
-    return {"choices": [{"message": {"content": "".join(text), "tool_calls": calls}}]}
+    return _reply("".join(text), calls)
 
 
 def _stream(response, allowed, deadline):
-    _check(response.status_code == 200)
+    if response.status_code != 200:
+        raise _http_error(response)
     total = 0
     buffer = bytearray()
     for chunk in response.iter_bytes():
@@ -132,8 +189,12 @@ def _stream(response, allowed, deadline):
             if not line.startswith(b"data:"):
                 continue
             event = json.loads(line[5:])
-            if event["type"] in ("response.failed", "response.incomplete", "error"):
-                raise ProviderError("ChatGPT request failed. Check plan access and usage.")
+            if event["type"] == "error":
+                raise _UpstreamError(response, event)
+            if event["type"] == "response.failed":
+                raise _UpstreamError(response, event["response"])
+            if event["type"] == "response.incomplete":
+                raise ProviderError("Incomplete ChatGPT response")
             if event["type"] == "response.completed":
                 return _completed(event["response"], allowed)
     raise ProviderError("Incomplete ChatGPT stream")
@@ -145,6 +206,7 @@ class ChatGPTPlan:
         self.path = Path(directory) / "chatgpt-session.json"
         self.lock = threading.Lock()
         self.pending = None
+        self.session_ended = threading.Event()
 
     def _read(self):
         if not self.path.exists():
@@ -168,9 +230,19 @@ class ChatGPTPlan:
     def status(self):
         with self.lock:
             record = self._read()
-            return dict(connected=bool(record.get("access_token")), models=record.get("models", []))
+            connected = bool(record.get("access_token") and record.get("refresh_token")
+                             and PLAN_SCOPES.issubset(record.get("scopes", ())))
+            return dict(connected=connected, models=record.get("models", []),
+                        state=record.get("state", "connected" if connected else "signed-out"))
 
-    def start(self, callback, binding):
+    def resume(self):
+        with self.lock:
+            record = self._read()
+            if record.get("state") == "usage-limit":
+                del record["state"]
+                self._save(record)
+
+    def start(self, callback, binding, *, reconsent=False):
         with self.lock:
             record = self._read()
             if not record:
@@ -185,6 +257,8 @@ class ChatGPTPlan:
                               hashlib.sha256(verifier.encode()).digest()).decode().rstrip("="))
             if params["client_id"] == NEW:
                 params["agent_name_hint"] = "Assist Hybrid"
+            elif reconsent:
+                params["prompt"] = "consent"
             return AUTH + "/api/accounts/authorize?" + urlencode(params)
 
     def finish(self, query, callback, binding):
@@ -203,19 +277,38 @@ class ChatGPTPlan:
                                code=query["code"], code_verifier=verifier, redirect_uri=uri, resource=API))
                 sub = _identity(client, tokens["id_token"], cid, nonce)
                 _check(record.get("subject", sub) == sub)
-                values = _credentials(tokens)
+                scopes = _scopes(tokens)
                 first = "client_id" not in record
-                record.update(values, client_id=cid, subject=sub, models=[])
-                self._save(record)
-                return first
+                updated = dict(client_id=cid, subject=sub, ext_agent_host_id=record["ext_agent_host_id"])
+                if PLAN_SCOPES.issubset(scopes):
+                    updated.update(_credentials(tokens, scopes), models=[])
+                    if record.get("state") == "usage-limit":
+                        updated["state"] = "usage-limit"
+                    outcome = "welcome" if first else "connected"
+                else:
+                    updated["state"] = outcome = "consent-required"
+                self._replace_session(updated)
+                return outcome
+
+    def _replace_session(self, record):
+        self._save(record)
+        self.session_ended.set()
+        self.session_ended = threading.Event()
+
+    def _clear_credentials(self, record, state=None):
+        registration = {k: record[k] for k in ("client_id", "subject", "ext_agent_host_id") if k in record}
+        if state is not None:
+            registration["state"] = state
+        self._replace_session(registration)
 
     def sign_out(self):
         with self.lock:
             self.pending = None
             record = self._read()
+            if record:
+                self._clear_credentials(record)
             if not record.get("refresh_token"):
                 return True
-            self._save({k: record[k] for k in ("client_id", "subject", "ext_agent_host_id")})
             try:
                 with _client() as client:
                     url = _json(client, AUTH + "/.well-known/openid-configuration")["revocation_endpoint"]
@@ -235,13 +328,30 @@ class ChatGPTPlan:
 
     def _access(self, client):
         record = self._read()
-        _check(record.get("refresh_token") and "chatgpt.tokens.use.direct" in record["scopes"])
+        self._check_usage(record)
+        if not record.get("refresh_token"):
+            raise ProviderError("Sign in to ChatGPT to use your plan.")
+        _check(PLAN_SCOPES.issubset(record["scopes"]))
         if record["expires"] < time.time()+60:
-            tokens = _json(client, TOKEN, form=dict(grant_type="refresh_token",
-                           client_id=record["client_id"], resource=API, refresh_token=record["refresh_token"]))
-            record.update(_credentials(tokens, record))
+            try:
+                tokens = _json(client, TOKEN, form=dict(grant_type="refresh_token",
+                               client_id=record["client_id"], resource=API, refresh_token=record["refresh_token"]))
+            except _UpstreamError as error:
+                if error.code in INVALID_REFRESH:
+                    self._clear_credentials(record, "sign-in-required")
+                raise
+            scopes = _scopes(tokens, record["scopes"])
+            if not PLAN_SCOPES.issubset(scopes):
+                self._clear_credentials(record, "consent-required")
+                raise ProviderError("Enable ChatGPT plan usage in Settings.")
+            record.update(_credentials(tokens, scopes, record))
             self._save(record)
         return record
+
+    @staticmethod
+    def _check_usage(record):
+        if record.get("state") == "usage-limit":
+            raise ProviderError(f"ChatGPT plan usage is paused. Review usage at {USAGE_URL}.")
 
     def models(self):
         with self.lock, _client() as client:
@@ -254,24 +364,62 @@ class ChatGPTPlan:
             self._save(record)
             return rows
 
+    @contextmanager
+    def _request_lock(self, deadline):
+        if not self.lock.acquire(timeout=max(0, deadline - time.monotonic())):
+            raise ProviderError("ChatGPT sign-in busy")
+        try:
+            _check(time.monotonic() < deadline)
+            yield
+        finally:
+            self.lock.release()
+
+    @staticmethod
+    def _check_session(session_ended):
+        if session_ended.is_set():
+            raise _SessionChanged
+
+    def _respond(self, client, payload, record, deadline, session_ended):
+        body = responses_payload(payload)
+        if body["model"] == "auto":
+            body["model"] = record["models"][0]["slug"]
+        allowed = {t["function"]["name"] for t in payload.get("tools", [])}
+        request = client.build_request("POST", API + "/responses",
+                                       headers={"Accept": "text/event-stream"}, json=body)
+        with self._request_lock(deadline):
+            self._check_session(session_ended)
+            current = self._read()
+            self._check_usage(current)
+            request.headers["Authorization"] = "Bearer " + current["access_token"]
+            # Admit the request before sign-out can clear this session.
+            # The lock is released as soon as the response headers arrive.
+            response = client.send(request, stream=True)
+        try:
+            return _stream(response, allowed, deadline)
+        except _UpstreamError as error:
+            if error.code == USAGE_LIMIT:
+                with self._request_lock(deadline):
+                    self._check_session(session_ended)
+                    current = self._read()
+                    current["state"] = "usage-limit"
+                    self._save(current)
+            raise
+        finally:
+            response.close()
+
     def transport(self, profile, payload):
         try:
             deadline = time.monotonic()+profile.timeout
             with _client(profile.timeout) as client:
-                if not self.lock.acquire(timeout=profile.timeout):
-                    raise ProviderError("ChatGPT sign-in busy")
-                try:
+                with self._request_lock(deadline):
                     record = self._access(client)
+                    session_ended = self.session_ended
+                try:
+                    return self._respond(client, payload, record, deadline, session_ended)
                 finally:
-                    self.lock.release()
-                _check(time.monotonic() < deadline)
-                body = responses_payload(payload)
-                if body["model"] == "auto":
-                    body["model"] = record["models"][0]["slug"]
-                allowed = {t["function"]["name"] for t in payload.get("tools", [])}
-                headers = {"Authorization": "Bearer " + record["access_token"], "Accept": "text/event-stream"}
-                with client.stream("POST", API + "/responses", headers=headers, json=body) as response:
-                    return _stream(response, allowed, deadline)
+                    self._check_session(session_ended)
+        except _SessionChanged:
+            return _reply("The ChatGPT session changed. Please try again.")
         except (httpx.HTTPError, OSError, AttributeError, IndexError, KeyError, TypeError, ValueError):
             raise ProviderError("ChatGPT unavailable. Check sign-in and usage.") from None
 

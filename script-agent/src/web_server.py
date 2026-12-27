@@ -434,7 +434,21 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                 raise ValueError()
             # This explicit test may incur provider charges. It sends no HA data.
             backend = plan.provider(profile) if plan is not None else OpenAIProvider(profile)
-            backend.chat("Reply OK.", [])
+            if role == "tools":
+                probe = "connection_probe"
+                backend.reload([{
+                    "type": "function",
+                    "function": {
+                        "name": probe,
+                        "description": "Check that the provider can return a tool call.",
+                        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+                    },
+                }])
+                calls, _ = backend.get_tool_calls_with_history(f"Call {probe} once with no arguments.", "en", [])
+                if calls != [(probe, {})]:
+                    return jsonify({"error": "Provider did not return the expected test tool call."}), 400
+            else:
+                backend.chat("Reply OK.", [])
             return jsonify({"message": "Connection succeeded."})
         except (ValueError, OSError, ProviderError):
             return jsonify({"error": "Connection failed or provider not configured"}), 400

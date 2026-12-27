@@ -1,11 +1,14 @@
 """Offline account, browser callback and tool boundaries. No household data."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import tempfile
+from threading import Event
 import time
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -15,12 +18,14 @@ import jwt
 
 import chatgpt_plan as cp
 import chatgpt_web
-from providers import ProviderConfig, ProviderError, initial_providers
+from providers import ChatRouter, ProviderConfig, ProviderError, initial_providers
 from web_security import install_admin_security
+from web_server import make_web_server
 
 PLAN = {"kind": "chatgpt", "model": "auto"}
 GPT = {"kind": "api", "endpoint": cp.API, "protocol": "openai", "model": "gpt-transcribe"}
 ASR = {"kind": "api", "endpoint": "https://api.deepseek.com/v1", "protocol": "deepseek"}
+FALLBACK = {"kind": "local", "endpoint": "http://127.0.0.1:8080/v1", "model": "fallback"}
 ORIGIN = "http://127.0.0.1:15026"
 
 
@@ -38,6 +43,7 @@ class PlanTests(unittest.TestCase):
         self.subject = "sample"
         self.output = [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}]
         self.event = "response.completed"
+        self.exchange_error = self.refresh_error = self.refresh_scope = self.responses_error = None
         self.transport = httpx.MockTransport(self.respond)
         stub = patch.object(cp, "_client", lambda *args: httpx.Client(transport=self.transport))
         stub.start()
@@ -62,8 +68,17 @@ class PlanTests(unittest.TestCase):
                           expires_in=3600, token_type="Bearer")
             if form["grant_type"] == ["refresh_token"]:
                 self.assertEqual(form["refresh_token"], ["opaque-refresh"])
-                return httpx.Response(200, json=dict(values, refresh_token="rotated"))
+                if self.refresh_error:
+                    status, payload = self.refresh_error
+                    return httpx.Response(status, json=payload)
+                values["refresh_token"] = "rotated"
+                if self.refresh_scope is not None:
+                    values["scope"] = self.refresh_scope
+                return httpx.Response(200, json=values)
             self.assertEqual(form["redirect_uri"], [ORIGIN + "/auth/callback"])
+            if self.exchange_error:
+                status, payload = self.exchange_error
+                return httpx.Response(status, json=payload)
             claims = dict(iss=cp.AUTH, sub=self.subject, aud="issued",
                           nonce=self.nonce, exp=int(time.time())+600)
             token = jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": "demo"})
@@ -82,11 +97,28 @@ class PlanTests(unittest.TestCase):
                 {"visibility": "hidden", "slug": "two", "display_name": "Two"}]})
         self.assertEqual(url, cp.API+"/responses")
         data = {"type": self.event, "response": {"status": "completed", "output": self.output}}
+        if self.responses_error:
+            status, body = self.responses_error
+            if status != 200:
+                return httpx.Response(status, json=body, headers={"x-request-id": "fake-request"})
+            data.update(body)
         return httpx.Response(200, content="data: "+json.dumps(data)+"\n\n")
 
-    def start(self):
-        result = self.client.post("/settings/chatgpt", json={"action": "connect"},
-                                  base_url=ORIGIN, headers=self.headers)
+    def settings(self, action):
+        return self.client.post("/settings/chatgpt", json={"action": action},
+                                base_url=ORIGIN, headers=self.headers)
+
+    def chat(self):
+        config = ProviderConfig.parse({"mode": "hybrid", "chat": PLAN})
+        return self.plan.provider(config.chat).chat("hello", [])
+
+    def router(self, fallback):
+        config = ProviderConfig.parse({"mode": "hybrid", "chat": PLAN, "chat_fallback": FALLBACK})
+        return ChatRouter(config, factory=lambda profile:
+                          self.plan.provider(profile) if profile.kind == "chatgpt" else fallback)
+
+    def start(self, action="connect"):
+        result = self.settings(action)
         args = parse_qs(urlsplit(result.json["url"]).query)
         self.nonce = args["nonce"][0]
         self.assertEqual(args["code_challenge_method"], ["S256"])
@@ -104,7 +136,8 @@ class PlanTests(unittest.TestCase):
         host = self.args["ext_agent_host_id"]
         self.assertEqual(self.args["client_id"], [cp.NEW])
         self.assertFalse(self.plan.path.stat().st_mode & 0o077)
-        self.assertEqual(self.plan.status(), {"connected": True, "models": [{"slug":"one","name":"One"}]})
+        self.assertEqual(self.plan.status(), {"connected": True, "state": "connected",
+                                             "models": [{"slug": "one", "name": "One"}]})
         self.plan._save(dict(self.plan._read(), expires=0))
         self.plan.models()
         self.assertEqual(self.plan._read()["refresh_token"], "rotated")
@@ -113,6 +146,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(self.finish(self.start()), "chatgpt-connected")
         self.assertEqual(self.args["ext_agent_host_id"], host)
         self.assertEqual(self.args["client_id"], ["issued"])
+        self.assertNotIn("prompt", self.args)
         self.subject = "other"
         self.assertEqual(self.finish(self.start()), "chatgpt-error")
         self.assertEqual(self.plan._read()["subject"], "sample")
@@ -125,8 +159,219 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(self.finish(params), "chatgpt-error")
         self.assertEqual(self.finish(params), "chatgpt-error")
         self.scope = "openid email"
-        self.assertEqual(self.finish(self.start()), "chatgpt-error")
+        self.assertEqual(self.finish(self.start()), "chatgpt-consent-required")
         self.assertFalse(self.plan.status()["connected"])
+        self.assertEqual(self.plan._read()["subject"], "sample")
+        self.assertEqual(self.plan._read()["client_id"], "issued")
+
+    def test_reduced_reauthorization_disables_existing_plan_and_can_restore_it(self):
+        self.assertEqual(self.finish(self.start()), "chatgpt-welcome")
+        host = self.args["ext_agent_host_id"]
+        self.assertEqual(self.chat(), "OK")
+        self.scope = "openid profile email"
+        self.assertEqual(self.finish(self.start()), "chatgpt-consent-required")
+        self.assertEqual(self.plan._read(), {
+            "client_id": "issued", "ext_agent_host_id": host[0], "subject": "sample",
+            "state": "consent-required",
+        })
+        count = len(self.sent)
+        with self.assertRaises(ProviderError):
+            self.chat()
+        self.assertEqual(len(self.sent), count)
+        self.scope = cp.SCOPE
+        self.assertEqual(self.finish(self.start("enable-plan")), "chatgpt-connected")
+        self.assertEqual(self.args["prompt"], ["consent"])
+        self.assertEqual(self.args["client_id"], ["issued"])
+        self.assertEqual(self.args["ext_agent_host_id"], host)
+        self.assertEqual(self.args["scope"], [cp.SCOPE])
+        self.assertEqual(self.chat(), "OK")
+
+    def test_failed_exchange_does_not_replace_verified_session(self):
+        self.finish(self.start())
+        original = self.plan._read()
+        for error in [(503, {"detail": "Temporary outage"}), (400, {"error": "invalid_grant"})]:
+            with self.subTest(error=error):
+                self.exchange_error = error
+                params = self.start()
+                self.assertEqual(self.finish(params), "chatgpt-error")
+                count = len(self.sent)
+                self.assertEqual(self.finish(params), "chatgpt-error")
+                self.assertEqual(len(self.sent), count)
+                self.assertEqual(self.plan._read(), original)
+                self.assertEqual(self.chat(), "OK")
+
+    def test_invalid_refresh_disables_plan_and_reuses_registration_on_sign_in(self):
+        for code in sorted(cp.INVALID_REFRESH):
+            with self.subTest(code=code):
+                self.finish(self.start())
+                original = self.plan._read()
+                self.plan._save(dict(original, expires=0))
+                self.refresh_error = 400, {"error": {"code": code}}
+                with self.assertRaises(ProviderError):
+                    self.chat()
+                self.assertEqual(self.plan.status(), {
+                    "connected": False, "models": [], "state": "sign-in-required",
+                })
+                self.assertEqual(self.plan._read(), {
+                    "client_id": "issued", "subject": "sample", "state": "sign-in-required",
+                    "ext_agent_host_id": original["ext_agent_host_id"],
+                })
+                count = len(self.sent)
+                with self.assertRaises(ProviderError):
+                    self.chat()
+                self.assertEqual(len(self.sent), count)
+                self.assertEqual(self.finish(self.start()), "chatgpt-connected")
+                self.assertEqual(self.args["client_id"], ["issued"])
+                self.assertNotIn("prompt", self.args)
+
+    def test_refresh_preserves_credentials_during_outage_and_handles_reduced_scope(self):
+        self.finish(self.start())
+        expired = dict(self.plan._read(), expires=0)
+        self.plan._save(expired)
+        self.refresh_error = 503, {"detail": "Temporary outage"}
+        with self.assertRaises(ProviderError):
+            self.chat()
+        self.assertEqual(self.plan._read(), expired)
+        self.refresh_error = None
+        self.refresh_scope = "openid profile email"
+        with self.assertRaises(ProviderError):
+            self.chat()
+        self.assertEqual(self.plan.status()["state"], "consent-required")
+        self.assertNotIn("refresh_token", self.plan._read())
+
+    def test_usage_limit_pauses_requests_until_resumed(self):
+        self.finish(self.start())
+        errors = [(429, {"error": {"code": cp.USAGE_LIMIT}}),
+                  (200, {"type": "error", "code": cp.USAGE_LIMIT}),
+                  (200, {"type": "response.failed", "response": {"error": {"code": cp.USAGE_LIMIT}}})]
+        for status, body in errors:
+            with self.subTest(status=status, body=body):
+                self.responses_error = status, body
+                with self.assertRaises(ProviderError) as failure:
+                    self.chat()
+                self.assertEqual(failure.exception.status, status)
+                self.assertEqual(failure.exception.code, cp.USAGE_LIMIT)
+                if status == 429:
+                    self.assertEqual(failure.exception.request_id, "fake-request")
+                self.assertEqual(self.plan.status()["state"], "usage-limit")
+                self.assertTrue(self.plan.status()["connected"])
+                count = len(self.sent)
+                with self.assertRaisesRegex(ProviderError, "chatgpt.com/settings/usage"):
+                    self.chat()
+                self.assertEqual(len(self.sent), count)
+                self.assertEqual(self.settings("resume").json["state"], "connected")
+        self.responses_error = None
+        self.assertEqual(self.chat(), "OK")
+
+    def test_non_plan_rate_limit_keeps_chatgpt_available(self):
+        self.finish(self.start())
+        self.responses_error = 429, {"error": {"code": "rate_limit_exceeded"}}
+        with self.assertRaises(ProviderError):
+            self.chat()
+        self.assertEqual(self.plan.status()["state"], "connected")
+        self.responses_error = None
+        self.assertEqual(self.chat(), "OK")
+
+    def test_sign_out_cancels_preparing_request(self):
+        self.finish(self.start())
+        preparing, proceed = Event(), Event()
+        build = cp.responses_payload
+        fallback = Mock()
+        router = self.router(fallback)
+
+        def delayed_build(payload):
+            preparing.set()
+            self.assertTrue(proceed.wait(5))
+            return build(payload)
+
+        with patch.object(cp, "responses_payload", delayed_build), ThreadPoolExecutor(1) as pool:
+            reply = pool.submit(router.chat, "hello", [{"user": "previous", "assistant": "answer"}])
+            try:
+                self.assertTrue(preparing.wait(5))
+                self.assertTrue(self.plan.sign_out())
+            finally:
+                proceed.set()
+            self.assertEqual(reply.result(5), "The ChatGPT session changed. Please try again.")
+        fallback.chat.assert_not_called()
+        self.assertFalse(any(request.url.path == "/v1/responses" for request in self.sent))
+
+    def test_sign_out_discards_late_tool_calls(self):
+        self.finish(self.start())
+        streaming, proceed = Event(), Event()
+        read = cp._stream
+
+        def delayed_read(*args):
+            streaming.set()
+            self.assertTrue(proceed.wait(5))
+            return read(*args)
+
+        self.output = [{"type": "function_call", "call_id": "call_1", "namespace": "home",
+                        "name": "light", "arguments": "{}"}]
+        provider = self.plan.provider(ProviderConfig.parse({"mode": "hybrid", "tools": PLAN}).tools)
+        provider.reload([{"type": "function", "function": {"name": "light"}}])
+        with patch.object(cp, "_stream", delayed_read), ThreadPoolExecutor(1) as pool:
+            reply = pool.submit(provider.get_tool_calls_with_history, "turn off", "en", [])
+            try:
+                self.assertTrue(streaming.wait(5))
+                self.assertTrue(self.plan.sign_out())
+                self.assertEqual(self.finish(self.start()), "chatgpt-connected")
+            finally:
+                proceed.set()
+            self.assertEqual(reply.result(5), ([], "The ChatGPT session changed. Please try again."))
+
+    def test_refusal_returns_text_without_chat_fallback_or_tool_calls(self):
+        self.finish(self.start())
+        fallback = Mock()
+        router = self.router(fallback)
+        self.output = [{"type": "message", "content": [
+            {"type": "refusal", "refusal": "I cannot help with that request."},
+        ]}]
+        self.assertEqual(router.chat("hello", [{"user": "previous", "assistant": "answer"}]),
+                         "I cannot help with that request.")
+        fallback.chat.assert_not_called()
+        self.output.insert(0, {"type": "function_call", "call_id": "call_1", "namespace": "home",
+                               "name": "light", "arguments": "{}"})
+        provider = self.plan.provider(ProviderConfig.parse({"mode": "hybrid", "tools": PLAN}).tools)
+        provider.reload([{"type": "function", "function": {"name": "light"}}])
+        self.assertEqual(provider.get_tool_calls_with_history("turn off", "en", []),
+                         ([], "I cannot help with that request."))
+
+    def test_settings_tools_probe_requires_one_synthetic_tool_call(self):
+        self.finish(self.start())
+        path = self.plan.path.with_name("providers.json")
+        ProviderConfig.parse({"mode": "hybrid", "tools": PLAN}).save(path)
+        state = SimpleNamespace(provider_path=path, chatgpt_plan=self.plan, hass=Mock(),
+                                session_ttl=900, session_turns=12)
+        fixture = Path(__file__).parents[1] / "src/benchmark.yaml"
+        client = make_web_server(state, fixture, admin_token="x"*32).test_client()
+        headers = {"Authorization": self.headers["Authorization"]}
+        status = client.get("/settings/chatgpt", base_url=ORIGIN, headers=headers)
+        headers["X-Admin-CSRF"] = status.headers["X-Admin-CSRF"]
+
+        call = {"type": "function_call", "call_id": "call_1", "namespace": "home",
+                "name": "connection_probe", "arguments": "{}"}
+        cases = [
+            ("text only", self.output, 400),
+            ("refusal", [{"type": "message", "content": [{"type": "refusal", "refusal": "Declined."}]}], 400),
+            ("unexpected arguments", [dict(call, arguments='{"unexpected":true}')], 400),
+            ("multiple calls", [call, dict(call, call_id="call_2")], 400),
+            ("expected call", [call], 200),
+        ]
+        for label, output, expected in cases:
+            with self.subTest(label=label):
+                self.output = output
+                result = client.post("/settings/providers/test", base_url=ORIGIN,
+                                     headers=headers, json={"role": "tools"})
+                self.assertEqual(result.status_code, expected)
+                body = json.loads(self.sent[-1].content)
+                self.assertEqual(body["input"], [{
+                    "role": "user", "content": "Call connection_probe once with no arguments.",
+                }])
+                self.assertEqual(len(body["tools"]), 1)
+                namespace = body["tools"][0]
+                self.assertEqual((namespace["type"], namespace["name"]), ("namespace", "home"))
+                self.assertEqual([tool["name"] for tool in namespace["tools"]], ["connection_probe"])
+        self.assertEqual(state.hass.mock_calls, [])
 
     def test_loopback_and_csrf(self):
         for origin, headers, code in [(ORIGIN, {}, 403), ("http://example.org", self.headers, 400)]:
