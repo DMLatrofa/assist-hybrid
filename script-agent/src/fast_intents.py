@@ -224,11 +224,11 @@ class LightFastPath:
         self._group_routes = group_routes
         self._snapshot = snapshot
 
-    def recognize(self, state, text, language, last_targets=()):
+    def recognize(self, state, text, language, last_targets=(), *, bindings_only=False):
         """Return at most one proposal for independent validation, or abstain."""
         if Intents is None or (language or "").lower().replace("_", "-").split("-")[0] != "it":
             return None
-        brightness = _BRIGHTNESS.fullmatch(" ".join(text.casefold().split()))
+        brightness = None if bindings_only else _BRIGHTNESS.fullmatch(" ".join(text.casefold().split()))
         if brightness and not uncertain_command(text):
             self._refresh(state)
             room = brightness["room"]
@@ -250,7 +250,11 @@ class LightFastPath:
         if has_named_device_routes(state):
             named, named_route = named_device_request(state, clean, catalog_aliases(state), words)
             if named:
-                return FastMatch(text, named_route.proposal, named_route.target) if named_route else None
+                if not named_route or (bindings_only and not named_route.target.startswith("light.")):
+                    return None
+                return FastMatch(text, named_route.proposal, named_route.target)
+        if bindings_only:
+            return None
         direct, route = direct_light_request(state, clean)
         if direct:
             return FastMatch(text, route.proposal, route.area) if route else None

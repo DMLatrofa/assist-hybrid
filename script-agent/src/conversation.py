@@ -1062,16 +1062,19 @@ class ConversationCoordinator:
         if not match and answering and heating.control_request(effective):
             match = heating.heating_match(catalog, effective, language)
         # A partial answer must be interpreted together with the original turn.
-        # A confirmed literal shortcut is a binding even with an API tool provider.
+        # A specific lamp can differ from the room default. Both are verified
+        # bindings even when the remaining commands go to a tool provider.
+        light_text = repeated_light or text
+        full_grammar = not config or config.tools.kind == "gemma" or heating.control_request(effective)
         if not match and (not answering or repeated_light) and (
-                not config or config.tools.kind == "gemma"
-                or room_lights.match(catalog, repeated_light or text)[0]
-                or heating.control_request(effective)):
+                full_grammar or (italian and re.match(r"\s*(?:accendi|spegni)\s", light_text, re.I))):
             with measure("hassil", "hassil"):
-                match = (heating.heating_match(catalog, text, language) or
-                         self.light_path.recognize(catalog, repeated_light or text, language,
-                                                   last_targets=references))
-                if not match and config and not answering:
+                if full_grammar:
+                    match = heating.heating_match(catalog, text, language)
+                if not match:
+                    match = self.light_path.recognize(catalog, light_text, language,
+                                                      last_targets=references, bindings_only=not full_grammar)
+                if not match and full_grammar and config and not answering:
                     question = self.light_path.clarification(catalog, text, language)
                     if question:
                         return Plan("clarify", question, issues=["unrecognized-words:alluce"],

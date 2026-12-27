@@ -71,6 +71,45 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan.targets, (VERANDA,), plan.issues)
         state.recognizer.get_tool_calls_with_history.assert_not_called()
 
+    async def test_explicit_light_keeps_its_identity_with_provider_profiles(self):
+        for kind in ("local", "api", "chatgpt"):
+            state = setup_verified_lights()
+            state.provider_config = SimpleNamespace(tools=SimpleNamespace(kind=kind))
+            configure(state, "cucina", VERANDA, ["cucina"])
+            agent = ConversationCoordinator(state)
+            for phrase, target in (("la luce della cucina", KITCHEN), ("luce cucina", KITCHEN),
+                                   ("la luce in cucina", VERANDA), ("cucina", VERANDA)):
+                for verb, action in (("Accendi", "on"), ("Spegni", "off")):
+                    with self.subTest(kind=kind, phrase=phrase, verb=verb):
+                        plan = await agent.plan("a", f"{verb} {phrase}.", "it")
+                        self.assertEqual([c.variables for c in plan.calls],
+                                         [{"target": target, "action": action}], plan.issues)
+            state.recognizer.get_tool_calls_with_history.assert_not_called()
+            state.hass.call_service.assert_not_called()
+
+    async def test_explicit_light_cannot_bypass_a_conflicting_name(self):
+        state = setup_verified_lights()
+        state.provider_config = SimpleNamespace(tools=SimpleNamespace(kind="local"))
+        configure(state, "cucina", KITCHEN, ["cucina"])
+        info = state.hass_info
+        info.catalog_entities["light.other"] = Entity("light.other", "Luce della cucina")
+        state.set_home_info(info)
+        proposed = (LIGHTS, {"target": "Luce cucina", "action": "on"})
+        state.recognizer.get_tool_calls_with_history.return_value = ([proposed], "")
+        plan = await ConversationCoordinator(state).plan("a", "Accendi la luce della cucina", "it")
+        self.assertNotEqual(plan.kind, "action")
+        self.assertFalse(plan.calls)
+        state.hass.call_service.assert_not_called()
+
+    async def test_named_fan_still_uses_selected_provider(self):
+        state = setup_verified_lights()
+        state.provider_config = SimpleNamespace(tools=SimpleNamespace(kind="api"))
+        state.recognizer.get_tool_calls_with_history.return_value = ([], "")
+        plan = await ConversationCoordinator(state).plan("a", "Accendi la ventola del bagno", "it")
+        state.recognizer.get_tool_calls_with_history.assert_called_once()
+        self.assertFalse(plan.calls)
+        state.hass.call_service.assert_not_called()
+
     async def test_check_pinned_group_in_live_states(self):
         state = setup_devices()
         configure(state, "corridoio", CORRIDOR, ["ingresso"])

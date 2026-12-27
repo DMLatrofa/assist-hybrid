@@ -34,7 +34,8 @@ if os.getenv("HYBRID_DISCOVERY") == "true":
 
 for lang, phrase in (("en", "What time is it?"), ("en", "Turn on the kitchen light"),
                      ("en", "Switch off the cooking area light"), ("en", "What day is it?"),
-                     ("it", "Che ore sono?"), ("it", "Accendi cucina"), ("it", "Spegni cucina")):
+                     ("it", "Che ore sono?"), ("it", "Accendi cucina"), ("it", "Spegni cucina"),
+                     ("it", "Accendi la luce della cucina"), ("it", "Spegni la luce della cucina.")):
     plan = json.loads(request("/test/conversation", dict(text=phrase, language=lang, session_id="demo-"+lang)))
     print(phrase, plan["kind"], plan["text"], plan.get("targets"))
     if phrase.startswith("What day"):
