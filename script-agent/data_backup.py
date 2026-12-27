@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -17,7 +18,7 @@ import script_bindings
 import home_profile
 from alias_admin import KINDS
 from instructions import LIMIT, MAX_SKILLS, NAME
-from providers import ProviderConfig
+from providers import ProviderConfig, wyoming_request_id
 
 
 FORMAT = b"script-agent-settings-v1"
@@ -25,6 +26,8 @@ MAX_ARCHIVE = 8 * 1024 * 1024
 TOP_LEVEL = {script_bindings.FILE: script_bindings.LIMIT,
              "assist-script-routing.json": 128, automatic_home.FILE: home_profile.LIMIT, home_profile.FILE: home_profile.LIMIT, "providers.json": 65536, "alias-chat.json": 65536, "overrides.yaml": 4194304}
 POLICY = "alias-chat.json"
+WYOMING_MARKER = ".wyoming-setup.json"
+WYOMING_COMMENT = b"wyoming-setup="
 
 
 def file_limit(name):
@@ -118,15 +121,31 @@ def safe_settings(files):
     return files
 
 
+def validated_wyoming_marker(data):
+    if not re.fullmatch(rb'"[0-9a-f]{32}"', data):
+        raise ValueError("Invalid Wyoming setup marker")
+    return data
+
+
 def backup(directory, archive):
     with open_directory(directory) as data:
         fcntl.flock(data, fcntl.LOCK_SH)
         files = safe_settings(read_settings(data))
+        marker = None
+        if "providers.json" in files:
+            try:
+                with open_regular(WYOMING_MARKER, 65536, data) as stream:
+                    marker = json.dumps(wyoming_request_id(json.load(stream))).encode()
+            except FileNotFoundError:
+                pass
     with tempfile.NamedTemporaryFile(dir=archive.parent, prefix=".backup-") as staged:
         with ZipFile(staged, "w", compression=ZIP_DEFLATED) as snapshot:
             snapshot.comment = FORMAT
             for name, value in sorted(files.items()):
                 snapshot.writestr(name, value)
+            if marker:
+                # Older v1 readers reject new file names but ignore member comments.
+                snapshot.getinfo("providers.json").comment = WYOMING_COMMENT + marker
         staged.flush()
         os.fsync(staged.fileno())
         os.link(staged.name, archive)
@@ -148,6 +167,8 @@ def validated_archive(archive):
                 files[name] = entry.read(member.file_size + 1)
             if len(files[name]) != member.file_size:
                 raise ValueError("Incomplete backup entry")
+            if name == "providers.json" and member.comment.startswith(WYOMING_COMMENT):
+                files[WYOMING_MARKER] = validated_wyoming_marker(member.comment[len(WYOMING_COMMENT):])
         if POLICY not in files:
             raise ValueError("Backup is missing its alias catalog policy")
         return safe_settings(files)

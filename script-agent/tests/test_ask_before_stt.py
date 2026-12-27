@@ -181,12 +181,41 @@ class AskFirstTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_openai_also_waits_for_failed_clarification(self):
         self.runtime.config = SttConfig(SttProfile(kind="wyoming"), SttProfile(
-            kind="api", endpoint="https://api.openai.com/v1", model="gpt-transcribe"))
+            kind="api", endpoint="https://api.openai.com/v1", model="gpt-transcribe", api_key="synthetic-key"))
         self.assertEqual((await self.say(disagree())).kind, "clarify")
         self.provider.assert_not_awaited()
         await self.say(disagree("accendi studio", "accendi stud"), "b")
         self.assertEqual([x.args[1] for x in self.provider.await_args_list], [self.first, self.second])
         self.assertTrue(all(x.args[0].protocol == "openai" for x in self.provider.await_args_list))
+
+    async def test_cloud_recording_cannot_use_an_alias_reassigned_after_transcription(self):
+        self._two_room_recognizer()
+        self.provider.side_effect = ["accendi studio"]
+        config = SttConfig(SttProfile(kind="api", protocol="deepseek"), SttProfile(kind="api"))
+        runtime = self.state.stt_runtime = SttRuntime(config, provider=self.provider)
+        text = await runtime.primary("a", "a", self.first, AudioFormat(), "it", "one",
+                                     revision=self.state.configuration_revision)
+        self.state.tools["light"].name_map["target"]["Studio"] = ["light.hobby"]
+        self.state.configuration_revision += 1
+        plan = await self.agent.handle("one", text, "it", turn_id="a", audio_token="a", dry_run=True)
+        self.assertEqual(plan.issues, ["configuration-changed"])
+        self.assertFalse(plan.calls or plan.targets)
+        self.assertEqual(runtime.vault.size, 0)
+
+    async def test_lost_cloud_turn_cannot_be_reinterpreted_as_typed_input(self):
+        self._two_room_recognizer()
+        config = SttConfig(SttProfile(kind="api", protocol="deepseek"), SttProfile(kind="api"))
+        self.provider.side_effect = ["accendi studio"]
+        runtime = self.state.stt_runtime = SttRuntime(config, provider=self.provider)
+        text = await runtime.primary("lost", "token", self.first, AudioFormat(), "it", "one",
+                                     revision=self.state.configuration_revision)
+        runtime.vault.discard_unbound("one", "lost", "token")
+        self.state.tools["light"].name_map["target"]["Studio"] = ["light.hobby"]
+        self.state.configuration_revision += 1
+        plan = await self.agent.handle("one", text, "it", turn_id="lost", audio_token="token", dry_run=True)
+        self.assertFalse(plan.calls or plan.targets)
+        self.assertEqual(plan.issues, ["missing-audio-reference"])
+        self.state.recognizer.get_tool_calls.assert_not_called()
 
     async def test_two_uncertain_related_turns_recover_one_pair_only(self):
         first = await self.say(disagree())
@@ -216,7 +245,8 @@ class AskFirstTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(language=language):
                 if language == "en":
                     self.runtime.config = SttConfig(SttProfile(kind="wyoming"), SttProfile(
-                        kind="api", endpoint="https://api.openai.com/v1", model="gpt-transcribe"))
+                        kind="api", endpoint="https://api.openai.com/v1", model="gpt-transcribe",
+                        api_key="synthetic-key"))
                 self.provider.reset_mock(side_effect=True)
                 self.provider.side_effect = [verb, "cucina"]
                 readings = disagree(f"{verb} studo", f"{verb} stud", language)
@@ -272,6 +302,25 @@ class AskFirstTests(unittest.IsolatedAsyncioTestCase):
         self.provider.assert_not_awaited()
         self.state.recognizer.get_tool_calls.assert_not_called()
 
+    async def test_missing_letters_cannot_hide_a_conflicting_room(self):
+        self._two_room_recognizer()
+        names = self.state.tools["light"].name_map["target"]
+        names["Office"] = ["light.office"]
+        names["Studio Hobby"] = ["light.hobby"]
+        for i, (lang, a, b, reply) in enumerate((
+            ("en", "turn on the ofice light", "turn on the offce light", "turn on the studio light"),
+            ("it", "accendi la luce in cuina", "accendi la luce in cucna", "accendi studio"),
+            ("it", "accendi studio hob", "accendi studio ho", "accendi studio"),
+        )):
+            with self.subTest(initial=a):
+                first = await self.say(disagree(a, b, lang), session=str(i), language=lang, preview=True)
+                self.assertEqual(first.kind, "clarify")
+                plan = await self.say(reply, "b", str(i), language=lang, preview=True)
+                self.assertEqual(plan.issues, ["clarification-conflict"])
+                self.assertFalse(plan.calls or plan.targets)
+                self.assertEqual(self.runtime.vault.size, 0)
+        self.provider.assert_not_awaited()
+
     async def test_english_truncated_command_retries_in_english_and_keeps_the_room(self):
         self._two_room_recognizer()
         first = await self.say(disagree("turn on studio", "turn on stud", "en"), language="en", preview=True)
@@ -302,6 +351,20 @@ class AskFirstTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.provider.await_count, 2)
         self.state.recognizer.get_tool_calls.assert_not_called()
         self.state.hass.call_service.assert_not_awaited()
+
+    async def test_english_heating_prefix_cannot_be_recovered_as_a_light(self):
+        self._two_room_recognizer()
+        for noun in ("radiator", "heating"):
+            with self.subTest(noun=noun):
+                readings = disagree(f"turn on the {noun} in studo", f"turn on the {noun} in stud", "en")
+                self.provider.side_effect = ["turn on", "switch on the studio light"]
+                first = await self.say(readings, session=noun, language="en", preview=True)
+                self.assertEqual(first.kind, "clarify")
+                plan = await self.say(readings, "b", noun, language="en", preview=True)
+                self.assertEqual(plan.issues, ["clarification-conflict"])
+                self.assertFalse(plan.calls or plan.targets)
+                self.assertEqual(self.runtime.vault.size, 0)
+        self.state.recognizer.get_tool_calls.assert_not_called()
 
     async def test_an_existing_clarification_counts_even_if_next_audio_is_uncertain(self):
         self.assertEqual((await self.say("accendi")).kind, "clarify")

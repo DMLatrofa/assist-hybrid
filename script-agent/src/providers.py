@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import hashlib
 import ipaddress
 import socket
 from concurrent.futures import ThreadPoolExecutor
@@ -36,12 +37,12 @@ def redact_content(value):
 
 def protect_secrets(values):
     """Keep deployment credentials out of outbound model requests."""
-    _SECRETS.update(v for v in values if isinstance(v, str) and v)
+    _SECRETS.update(v for v in values if isinstance(v, str) and v.strip())
 
 
 def _redact(value, extra=""):
     if isinstance(value, str):
-        for secret in sorted(_SECRETS | ({extra} if extra else set()), key=len, reverse=True):
+        for secret in sorted(_SECRETS | ({extra} if extra and extra.strip() else set()), key=len, reverse=True):
             value = value.replace(secret, "[redacted]")
         return value
     if isinstance(value, list):
@@ -281,6 +282,15 @@ class ProviderConfig:
         return cls.parse(json.loads(data))
 
 
+def wyoming_request_id(value):
+    """Keep installer IDs and give custom setup requests a stable, private marker."""
+    if not isinstance(value, str) or not value:
+        raise ValueError("Invalid Wyoming setup marker")
+    if re.fullmatch(r"[0-9a-f]{32}", value):
+        return value
+    return hashlib.sha256(value.encode()).hexdigest()[:32]
+
+
 def initial_providers():
     """Only for a new deployment, before any provider settings exist."""
     if os.getenv("HYBRID_START_CHATGPT") == "true":
@@ -432,6 +442,10 @@ def bounded_history(history, *, extended=False):
     return result
 
 
+class TerminalReply(str):
+    """A refusal or cancelled session. Never reinterpret it as a missing command."""
+
+
 class OpenAIProvider:
     def __init__(self, profile: Profile, transport=http_transport):
         self.profile, self.transport = profile, transport
@@ -460,7 +474,10 @@ class OpenAIProvider:
             message = choice["message"]
             if not isinstance(message, dict):
                 raise ValueError()
-            return _redact(message, self.profile.api_key)
+            message = _redact(message, self.profile.api_key)
+            if self.profile.kind == "chatgpt" and message.get("terminal") is True:
+                return {"content": TerminalReply(message["content"][:4000]), "tool_calls": []}
+            return message
         except (KeyError, IndexError, TypeError, ValueError):
             raise ProviderError("Malformed provider response") from None
 
@@ -483,7 +500,8 @@ class OpenAIProvider:
         if (message.get("tool_calls") or not isinstance(message.get("content"), str)
                 or not message["content"].strip()):
             raise ProviderError("Malformed chat response")
-        return message["content"][:4000]
+        content = message["content"]
+        return content if isinstance(content, TerminalReply) else content[:4000]
 
     def get_tool_calls_with_history(self, text, language, history, instructions=""):
         # Include only matching enum values, never the entire HA inventory.
@@ -528,7 +546,7 @@ class OpenAIProvider:
         content = message.get("content") or ""
         if not isinstance(content, str):
             raise ProviderError("Malformed provider response")
-        return calls, content[:4000]
+        return calls, content if isinstance(content, TerminalReply) else content[:4000]
 
 
 class ToolAdapter:

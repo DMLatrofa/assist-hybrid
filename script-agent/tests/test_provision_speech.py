@@ -1,12 +1,15 @@
 from contextlib import redirect_stdout
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import data_backup
 from providers import ProviderConfig
 import provision
+from stt import SttProfile
 
 
 class SpeechProvisioningTests(unittest.TestCase):
@@ -25,6 +28,9 @@ class SpeechProvisioningTests(unittest.TestCase):
             },
         })
         self.cloud.save(self.path)
+        self.seed_models()
+
+    def seed_models(self):
         model = provision.model_dir(self.data)
         model.mkdir()
         (model / "en.enabled").touch()
@@ -48,9 +54,48 @@ class SpeechProvisioningTests(unittest.TestCase):
     def test_keep_reports_primary_and_fallback_without_provisioning(self):
         saved = self.path.read_bytes()
         output, verified = self.install()
+        self.assertIn("Saved speech recognition", output)
         self.assertIn("primary: OpenAI-compatible speech API. Fallback: DeepSeek speech API.", output)
         self.assertFalse(verified)
         self.assertEqual(saved, self.path.read_bytes())
+
+    def test_updating_the_wyoming_address_preserves_the_selected_model(self):
+        primary = SttProfile(kind="wyoming", endpoint="tcp://192.168.10.8:10300",
+                             model="english-small", timeout=48)
+        speech = replace(self.cloud.stt, primary=primary)
+        replace(self.cloud, mode="hybrid", stt=speech).save(self.path)
+        self.install()
+        saved = ProviderConfig.load(self.path).stt
+        self.assertEqual(saved.primary, replace(primary, endpoint="tcp://whisper:10300"))
+        self.assertEqual(saved.fallback, speech.fallback)
+
+    def test_restore_skips_a_consumed_switch_but_applies_a_new_one(self):
+        self.check_restored_switch("a" * 32)
+
+    def test_existing_custom_switch_id_survives_backup_without_exporting_its_text(self):
+        self.check_restored_switch("first-switch", legacy=True)
+
+    def check_restored_switch(self, request, legacy=False):
+        self.install(request=request)
+        marker = self.data / ".wyoming-setup.json"
+        if legacy:
+            marker.write_text('"first-switch"')
+        self.cloud.save(self.path)
+        self.assertFalse(self.install(request=request)[1])
+        archive = self.data / "settings.zip"
+        data_backup.backup(self.data, archive)
+        if legacy:
+            self.assertNotIn(request.encode(), archive.read_bytes())
+        self.data = self.data / "restored"
+        self.data.mkdir()
+        data_backup.restore(self.data, archive)
+        self.path = self.data / "providers.json"
+        self.seed_models()
+
+        self.install(request=request)
+        self.assertEqual(ProviderConfig.load(self.path), self.cloud)
+        self.install(request="b" * 32)
+        self.assertEqual(ProviderConfig.load(self.path).stt.primary.kind, "wyoming")
 
     def test_switch_removes_api_fallback_and_preserves_chat_and_tools(self):
         output, verified = self.install(request="first-switch")

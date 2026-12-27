@@ -1,12 +1,14 @@
 import unittest
 from copy import deepcopy
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from action_validation import validate_proposals
 from conversation import ConversationCoordinator
 from fast_intents import LightFastPath
 from hass_api import HomeAssistantInfo, Tool
 from models import Area, Entity
+from stt import AudioFormat, SttConfig, SttProfile, SttRuntime
 from test_action_validation import tool
 from test_phase7_planning import InlineExecutor
 from tool_mapping import HomeGeometry
@@ -99,6 +101,19 @@ class AreaClarificationTests(unittest.IsolatedAsyncioTestCase):
         await self.simulate(command)
         await self.simulate("Annulla")
         self.assertFalse((await self.simulate("la prima")).targets)
+
+    async def test_unresolved_name_in_a_full_command_and_short_answer_still_checks_the_verb(self):
+        runtime = self.state.stt_runtime = SttRuntime(
+            SttConfig(SttProfile(kind="wyoming"), SttProfile(kind="api")))
+        runtime.correct = AsyncMock(return_value=(["Spegni la luce in studio Obby", "Studio"], [100, 110]))
+        for key, text in (("t1", "Accendi la luce in studio Obby"), ("t2", "Studio Obby")):
+            runtime.vault.put(key, key, b"abcd", AudioFormat(), "a")
+            plan = await self.coord.handle("a", text, "it", audio_token=key, turn_id=key, dry_run=True)
+            self.assertFalse(plan.calls)
+        runtime.correct.assert_awaited_once()
+        self.assertIn("clarification-conflict", plan.issues)
+        self.assertFalse((await self.simulate("La seconda")).calls)
+        self.assertFalse(runtime.vault.records)
 
     async def test_no_room_suggestion_for_negated_or_compound_request(self):
         for command in ("Non accendere la luce in studio Obby", "Accendi la luce in studio Obby?",

@@ -39,6 +39,12 @@ class RoomChoice:
             answer = answer[1:]
         return " ".join(answer) == self.unresolved_name
 
+    def contains_unresolved_name(self, text):
+        phrase = _REQUEST.fullmatch(" ".join(text.casefold().split()))
+        if phrase:
+            return f"{phrase['base']} {phrase['extra']}" == self.unresolved_name
+        return self.repeats_name(text)
+
 
 def complete_temperature(pending, answer):
     """Only join a bare pending temperature with a short two-word room."""

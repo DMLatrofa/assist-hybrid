@@ -8,20 +8,30 @@ check_published_settings() {
   compose run --rm --no-deps --pull never -T --entrypoint /usr/src/.venv/bin/python script-agent -c '
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 from providers import ProviderConfig, load_provider_credentials
 from stt import SttProfile
 
 path = Path("/data/providers.json")
 try:
-    load_provider_credentials()
-    config = ProviderConfig.load(path)
+    config = ProviderConfig.load(path).with_file_credentials(load_provider_credentials())
 except (ValueError, OSError):
     raise SystemExit("The published image cannot load the saved provider settings or credentials.") from None
+
+# A newer image behind the same tag may already support the cloud profiles.
+if Path("chatgpt_plan.py").is_file():
+    raise SystemExit(0)
 
 if os.getenv("HYBRID_START_CHATGPT") == "true":
     raise SystemExit("The published image does not support starting with ChatGPT.")
 
 primary, fallback = config.stt.primary, config.stt.fallback
+for role, profile in (("primary", primary), ("fallback", fallback)):
+    if not profile or profile.kind != "api":
+        continue
+    official = urlsplit(profile.endpoint).hostname.rstrip(".") in ("api.openai.com", "api.deepseek.com")
+    if profile.api_key != profile.api_key.strip() or (official and not profile.api_key):
+        raise SystemExit(f"Configure the {role} speech API key in Advanced provider keys or disable that API before downgrading.")
 if any(os.getenv(flag) == "true" for flag in ("INSTALL_ITALIAN_SPEECH", "INSTALL_ENGLISH_SPEECH")):
     if config.mode == "api" or primary.kind == "api":
         raise SystemExit("Switch speech recognition to Wyoming on a local build before downgrading with local voice services.")
@@ -66,8 +76,11 @@ case "${1:-}" in
     fi
     options=(--build)
     image=$(compose config --images script-agent)
-    if [[ "$image" == ghcr.io/dmlatrofa/assist-hybrid:v1.1.1 ]]; then
+    published=ghcr.io/dmlatrofa/assist-hybrid
+    if [[ "$image" == "$published" || "$image" == "$published:"* || "$image" == "$published@"* ]]; then
       if ! docker image inspect "$image" >/dev/null 2>&1 && ! docker pull "$image"; then
+        # Only the versioned tag has a matching release archive.
+        [[ "$image" == "$published:v1.1.1" ]] || exit 1
         echo 'Registry unavailable. Trying the verified GitHub release archive.'
         work=$(mktemp -d)
         (
@@ -85,7 +98,7 @@ case "${1:-}" in
         rmdir "$work"
       fi
       if ! check_published_settings; then
-        echo 'Startup canceled. Choose Build from this checkout in setup or make the saved settings and keys compatible with v1.1.1.' >&2
+        echo 'Startup canceled. Choose Build from this checkout in setup or make the saved settings and keys compatible with the selected image.' >&2
         exit 1
       fi
     fi

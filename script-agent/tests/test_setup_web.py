@@ -1,4 +1,8 @@
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -96,7 +100,6 @@ class SetupTests(unittest.TestCase):
         self.assertIn("leaves any speech APIs active", setup_web.page(self.root))
 
     def test_chatgpt_bootstrap_and_mounted_stt_keys(self):
-        import json
         setup_web.save(self.root, dict(self.form, image="build", speech="text", chatgpt="on",
             stt_openai="example-primary",
             stt_deepseek="example-fallback"))
@@ -109,3 +112,83 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(keys["stt_deepseek"]["endpoint"], "https://api.deepseek.com/v1")
         self.assertNotIn("example-primary", setup_web.page(self.root))
         self.assertNotIn("example-fallback", str(cfg))
+
+    def test_speech_key_whitespace_cannot_replace_a_working_credential(self):
+        form = dict(self.form, image="build", stt_openai="saved", stt_deepseek="saved")
+        setup_web.save(self.root, form)
+        path = self.root / ".deployment/provider-credentials.json"
+        saved = path.read_bytes()
+        for field, value in (("stt_openai", "  "), ("stt_deepseek", "pasted-key "),
+                             ("stt_primary", "  "), ("stt_fallback", " padded")):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValueError, "speech API key"):
+                    setup_web.save(self.root, {**form, field: value, "url_" + field: "https://api.openai.com/v1"})
+                self.assertEqual(path.read_bytes(), saved)
+
+
+class PublishedImageTests(unittest.TestCase):
+    def launch(self, primary, fallback=None, keys=None, *, image=setup_web.IMAGE, supports_plan=False):
+        # Run the launcher and its preflight offline, mapping the container's /data to a fixture.
+        commands = r'''
+docker() {
+    case "$*" in
+        "image inspect "*) return 0 ;;
+        *" config --images "*) echo "$IMAGE" ;;
+        *" run "*) code="${!#}"; "$PYTHON" -c "${code//\/data\//.\/}" ;;
+        *" up "*) echo started ;;
+        *) exit 90 ;;
+    esac
+}
+source "$LAUNCHER"
+'''
+        with tempfile.TemporaryDirectory() as work:
+            data = Path(work) / "script-agent"
+            data.mkdir()
+            if supports_plan:
+                # The standalone image runs in /usr/src alongside its Python modules.
+                (data / "chatgpt_plan.py").touch()
+            (data / "cpu.env").touch()
+            (data / "keys.json").write_text(json.dumps(keys or {}))
+            (data / "providers.json").write_text(json.dumps({
+                "mode": "hybrid", "stt": {"primary": primary, "fallback": fallback},
+            }))
+            env = dict(PATH=os.environ["PATH"], PYTHON=sys.executable, IMAGE=image,
+                       PYTHONPATH=str(setup_web.ROOT / "src"), PYTHONDONTWRITEBYTECODE="1",
+                       SCRIPT_AGENT_PROVIDER_SECRETS_FILE="keys.json",
+                       LAUNCHER=str(setup_web.ROOT.parent / "hybrid"))
+            return subprocess.run(["bash", "-c", commands, "hybrid", "up"], cwd=work, env=env,
+                                  text=True, capture_output=True, timeout=10)
+
+    def test_published_aliases_only_enforce_downgrade_rules_on_legacy_images(self):
+        primary = dict(kind="api", endpoint="https://api.openai.com/v1", model="gpt-transcribe")
+        published = "ghcr.io/dmlatrofa/assist-hybrid"
+        for image in (published, published + ":latest", published + ":v1.1.0", published + "@sha256:" + "1" * 64):
+            with self.subTest(image=image):
+                old = self.launch(primary, image=image)
+                self.assertEqual(old.returncode, 1, old)
+                self.assertIn("speech API key", old.stderr)
+                self.assertNotIn("started", old.stdout)
+                new = self.launch(primary, image=image, supports_plan=True)
+                self.assertEqual(new.returncode, 0, new)
+                self.assertIn("started", new.stdout)
+
+    def test_downgrade_requires_effective_keys_for_both_official_speech_roles(self):
+        primary = dict(kind="api", endpoint="https://api.openai.com/v1", model="test", api_key="old")
+        fallback = dict(kind="api", endpoint="https://api.deepseek.com/v1/tools/asr", protocol="deepseek")
+        keys = {"stt_primary": dict(endpoint=primary["endpoint"], api_key="mounted")}
+        for role, result in (("primary", self.launch(primary)), ("fallback", self.launch(primary, fallback, keys))):
+            with self.subTest(role=role):
+                self.assertEqual(result.returncode, 1, result)
+                self.assertIn("speech API key", result.stderr)
+                self.assertNotIn("started", result.stdout)
+        keys["stt_fallback"] = dict(endpoint=fallback["endpoint"], api_key="mounted")
+        result = self.launch(primary, fallback, keys)
+        self.assertEqual(result.returncode, 0, result)
+        keys["stt_primary"]["api_key"] = " padded"
+        self.assertEqual(self.launch(primary, fallback, keys).returncode, 1)
+        self.assertIn("started", result.stdout)
+
+    def test_downgrade_allows_a_keyless_custom_speech_service(self):
+        result = self.launch(dict(kind="api", endpoint="https://asr.example/v1", model="custom"))
+        self.assertEqual(result.returncode, 0, result)
+        self.assertIn("started", result.stdout)

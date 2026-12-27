@@ -95,6 +95,8 @@ def save(root, form):
         if form.get("remove_" + key):
             values.pop(key, None)
         elif form.get(key):
+            if form[key] != form[key].strip():
+                raise ValueError(f"Remove leading or trailing spaces from the {name} speech API key.")
             values[key] = dict(api_key=form[key], endpoint=endpoint)
     for role in ROLES:
         if form.get("remove_" + role):
@@ -102,6 +104,8 @@ def save(root, form):
         elif form.get(role) or form.get("url_" + role):
             if not form.get(role):
                 raise ValueError("Enter a key when setting a provider URL.")
+            if role.startswith("stt_") and form[role] != form[role].strip():
+                raise ValueError("Remove leading or trailing spaces from the advanced speech API key.")
             values[role] = dict(api_key=form[role], endpoint=url(form.get("url_" + role, ""), True))
     keys = json.dumps(values)
     if len(keys) >= 32768:

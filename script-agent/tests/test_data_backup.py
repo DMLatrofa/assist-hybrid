@@ -100,6 +100,41 @@ class DataBackupTests(unittest.TestCase):
         self.run_tool("restore")
         self.assertEqual(json.loads((self.destination / "alias-chat.json").read_text()), [])
 
+    def test_consumed_wyoming_request_round_trips_without_new_v1_archive_members(self):
+        marker = b'"0123456789abcdef0123456789abcdef"'
+        (self.source / ".wyoming-setup.json").write_bytes(marker)
+        (self.source / "providers.json").write_text(json.dumps({
+            "mode": "hybrid", "stt": {"primary": {
+                "kind": "api", "protocol": "deepseek", "endpoint": "https://api.deepseek.com/v1",
+            }},
+        }))
+        self.run_tool("backup")
+        with ZipFile(self.archive) as snapshot:
+            self.assertEqual(set(snapshot.namelist()), {"providers.json", "alias-chat.json"})
+        self.run_tool("restore")
+        restored = self.destination / ".wyoming-setup.json"
+        self.assertTrue(restored.is_file())
+        self.assertEqual(restored.read_bytes(), marker)
+        self.assertEqual(ProviderConfig.load(self.destination / "providers.json").stt.primary.kind, "api")
+
+    def test_malformed_wyoming_marker_is_never_archived(self):
+        (self.source / "providers.json").write_text("{}")
+        (self.source / ".wyoming-setup.json").write_text(json.dumps({"key": SECRET}))
+        self.run_tool("backup", ok=False)
+        self.assertFalse(self.archive.exists())
+
+    def test_malformed_wyoming_marker_is_never_restored(self):
+        for value in (b'"abcd"', b'"' + b'g' * 32 + b'"', b'"' + b'0' * 33 + b'"'):
+            with self.subTest(value=value):
+                with ZipFile(self.archive, "w") as snapshot:
+                    snapshot.comment = b"script-agent-settings-v1"
+                    snapshot.writestr("alias-chat.json", "[]")
+                    providers = ZipInfo("providers.json")
+                    providers.comment = b"wyoming-setup=" + value
+                    snapshot.writestr(providers, "{}")
+                self.run_tool("restore", ok=False)
+                self.assertEqual(list(self.destination.iterdir()), [])
+
     def test_it_never_replaces_archive_or_populated_destination(self):
         self.run_tool("backup")
         original = self.archive.read_bytes()

@@ -11,7 +11,8 @@ from test_automatic_home import example
 from test_home_profile import fixture
 
 
-OPENAI = SttProfile(kind="api", endpoint="https://api.openai.com/v1", model="gpt-4o-transcribe")
+OPENAI = SttProfile(kind="api", endpoint="https://api.openai.com/v1", model="gpt-4o-transcribe",
+                    api_key="synthetic-key")
 DEEPSEEK = SttProfile(kind="api", protocol="deepseek")
 
 
@@ -71,6 +72,89 @@ class ProfileAudioTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.call.await_count, calls)
                 self.assertEqual(self.runtime.vault.size, 0)
 
+    async def test_exact_qualified_room_answers_are_resolved_locally(self):
+        for lang, first, answer, target in (
+            ("en", "Turn off the light", "The office light", "light.desk"),
+            ("it", "Spegni la luce", "Luce studio", "light.desk"),
+            ("en", "Turn on the radiator", "Radiator in the office", "climate.red"),
+            ("it", "Accendi il termosifone", "Il termosifone dello studio", "climate.red"),
+        ):
+            for fallback in (DEEPSEEK, None):
+                with self.subTest(first=first, answer=answer, fallback=fallback):
+                    self.setup_home([first, answer], fallback=fallback)
+                    self.assertEqual((await self.say("a", lang)).kind, "clarify")
+                    plan = await self.say("b", lang)
+                    self.assertEqual((plan.kind, plan.targets), ("action", (target,)))
+                    self.call.assert_awaited_once()
+                    self.assertEqual(self.provider.await_count, 2)
+                    self.assertEqual(self.runtime.vault.size, 0)
+
+    async def test_local_room_answer_cannot_drop_a_conflicting_literal_name(self):
+        for lang, first, answer, alias in (
+            ("en", "Turn off the light", "Office light", "office light"),
+            ("it", "Spegni la luce", "Lampada studio", "lampada studio"),
+            ("en", "Turn off the light", "The office light", "the office light"),
+            ("en", "Turn off the light", "The office light", "the office"),
+            ("en", "Turn off the light", "In the office light", "the office light"),
+            ("en", "Turn off the light", "In the office light", "the office"),
+            ("en", "Turn off the light", "The light in the office", "the office"),
+            ("it", "Spegni la luce", "La lampada studio", "la lampada studio"),
+            ("it", "Spegni la luce", "La luce di Lo Studio", "lo studio"),
+            ("en", "Turn on the radiator", "Radiator in the office", "in the office"),
+            ("en", "Turn on the radiator", "Radiator in the office", "the office"),
+            ("it", "Accendi il termosifone", "Il termosifone dello studio", "dello studio"),
+        ):
+            with self.subTest(answer=answer, alias=alias):
+                self.setup_home([first, answer], manual=True)
+                rows = self.state.home_profile["items"]
+                next(row for row in rows if row["id"] == "light.lamp")["names"].append(alias)
+                await self.say("a", lang)
+                plan = await self.say("b", lang)
+                self.assertEqual(plan.kind, "clarify")
+                self.assertFalse(plan.targets)
+                self.call.assert_not_awaited()
+                self.assertEqual(self.provider.await_count, 2)
+                self.assertEqual(self.runtime.vault.size, 0)
+
+    async def test_exact_answer_can_contain_another_device_noun_only_when_unambiguous(self):
+        import home_profile
+        for lang, first, alias, target, rival in (
+            ("en", "Turn on the light", "heating room", "light.lamp", "climate.blue"),
+            ("en", "Turn on the radiator", "light room", "climate.blue", "light.lamp"),
+            ("it", "Spegni la luce", "termosifone mansarda", "light.lamp", "climate.blue"),
+            ("it", "Spegni il termosifone", "luce mansarda", "climate.blue", "light.lamp"),
+        ):
+            for other in (None, alias, alias.split()[-1]):
+                with self.subTest(alias=alias, rival=other):
+                    self.setup_home([first, alias], manual=True)
+                    rows = {r["id"]: r for r in self.state.home_profile["items"]}
+                    rows[target]["names"].append(alias)
+                    if other:
+                        rows[rival]["names"].append(other)
+                    home_profile.validate(self.state.home_profile)
+                    self.assertEqual((await self.say("a", lang)).kind, "clarify")
+                    plan = await self.say("b", lang)
+                    self.assertEqual(plan.targets, () if other else (target,))
+                    self.assertEqual(self.call.await_count, 0 if other else 1)
+                    self.assertEqual(self.provider.await_count, 2)
+
+    async def test_clear_room_after_a_clipped_command_still_requires_a_verified_pair(self):
+        for lang, first, room, corrected, target in (
+            ("it", "Spegni studo", "Studio", "Spegni studio", "light.desk"),
+            ("en", "Turn on the radiator in ofice", "Office", "Turn on the radiator in office", "climate.red"),
+            ("it", "Spegni studo", "Studio", "Spegni corridoio", None),
+            ("en", "Turn off the ofice light", "Office", "Turn on the office light", None),
+        ):
+            with self.subTest(first=first, corrected=corrected):
+                self.setup_home([first, room, corrected, room])
+                self.assertEqual((await self.say("a", lang)).kind, "clarify")
+                self.call.assert_not_awaited()
+                plan = await self.say("b", lang)
+                self.assertEqual(plan.targets, (target,) if target else ())
+                self.assertEqual(self.call.await_count, int(bool(target)))
+                self.assertEqual(self.provider.await_count, 4)
+                self.assertEqual(self.runtime.vault.size, 0)
+
     async def test_no_upload_without_both_matching_turns(self):
         for key in ("lang", "session", "origin", "preview", "revision", "expired", "missing"):
             with self.subTest(key=key):
@@ -90,6 +174,74 @@ class ProfileAudioTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.provider.await_count, 2)
                 self.call.assert_not_awaited()
 
+    async def test_cancel_is_never_a_partial_room_name(self):
+        for answer, name, calls in (("Cancel", "cancello", 2), ("Stop", "stoop", 2), ("Cance", "cancel", 4)):
+            with self.subTest(answer=answer):
+                self.setup_home(["Turn on the light", answer, "Turn on the light", name], manual=True)
+                rows = self.state.home_profile["items"]
+                next(row for row in rows if row["id"] == "light.desk")["names"].append(name)
+                await self.say("a", "en")
+                plan = await self.say("b", "en")
+                self.assertEqual(plan.kind, "cancelled")
+                self.assertEqual(self.provider.await_count, calls)
+                self.call.assert_not_awaited()
+                self.assertEqual(self.runtime.vault.size, 0)
+
+    async def test_only_a_conflicting_repetition_needs_another_confirmation(self):
+        for answer, target in (
+            ("Accendi corridoio", None),
+            ("Accendi studio", "light.desk"),
+            ("Spegni corridoio", "light.lamp"),
+            ("Accendi termosifone corridoio", "climate.blue"),
+        ):
+            with self.subTest(answer=answer):
+                engine = Mock(languages=("it",), try_decode=AsyncMock(side_effect=[disagree(), answer]))
+                self.setup_home([], SttProfile(kind="wyoming"), OPENAI, accelerator=engine)
+                self.assertEqual((await self.say("a")).kind, "clarify")
+                plan = await self.say("b")
+                if target:
+                    self.assertEqual(plan.targets, (target,))
+                    self.call.assert_awaited_once()
+                else:
+                    self.assertEqual(plan.issues, ["profile-conflict"])
+                    self.call.assert_not_awaited()
+                self.provider.assert_not_awaited()
+                self.assertEqual(self.runtime.vault.size, 0)
+
+    async def test_expired_room_hint_cannot_block_a_new_command(self):
+        for expired in (False, True):
+            with self.subTest(expired=expired):
+                self.setup_home(["Turn on the radiator in ofice", "Turn on the radiator in hall"])
+                self.assertEqual((await self.say("a", "en")).kind, "clarify")
+                if expired:
+                    now = self.agent.store.clock()
+                    self.agent.store.clock = lambda: now + 61
+                plan = await self.say("b", "en")
+                self.assertEqual(plan.targets, ("climate.blue",) if expired else ())
+                self.assertEqual(self.call.await_count, int(expired))
+                self.assertEqual(self.provider.await_count, 2)
+                self.assertEqual(self.runtime.vault.size, 0)
+
+    async def test_same_action_with_another_verb_cannot_change_rooms(self):
+        for first, answer in (
+            ("Accendi studo", "Attiva corridoio"),
+            ("Spegni studo", "Disattiva corridoio"),
+            ("Attiva studo", "Accendi corridoio"),
+            ("Spegni termosifone studo", "Disattiva radiatore corridoio"),
+            ("Accendi studo", "Accendi lampada 2"),
+        ):
+            with self.subTest(first=first, answer=answer):
+                self.setup_home([first, answer])
+                rows = self.state.home_profile["items"]
+                next(row for row in rows if row["id"] == "light.lamp")["names"].append("lampada 2")
+                self.assertEqual((await self.say("a")).kind, "clarify")
+                plan = await self.say("b")
+                self.assertEqual(plan.issues, ["profile-conflict"])
+                self.assertFalse(plan.targets)
+                self.call.assert_not_awaited()
+                self.assertEqual(self.provider.await_count, 2)
+                self.assertEqual(self.runtime.vault.size, 0)
+
     async def test_changed_verb_room_domain_qualifiers_or_partial_result(self):
         for corrected in (["Accendi la luce", "studio"], ["Spegni la luce", "corridoio"],
                           ["Spegni la luce", "tutto"], ["Spegni la luce", "lo studo"],
@@ -101,6 +253,46 @@ class ProfileAudioTests(unittest.IsolatedAsyncioTestCase):
                 await self.say("a")
                 self.assertEqual((await self.say("b")).kind, "clarify")
                 self.call.assert_not_awaited()
+                self.assertEqual(self.runtime.vault.size, 0)
+
+    async def test_device_noun_cannot_hide_a_different_configured_name(self):
+        for lang, first, heard, corrected, alias in (
+            ("en", "Turn on the light", "Ofice", "Office light", "office light"),
+            ("it", "Accendi la luce", "Studo", "Lampada studio", "lampada studio"),
+            ("en", "Turn on the light", "Ofice", "Turn on the office light", "the office light"),
+            ("en", "Turn on the light", "Ofice", "Turn on the light in the office", "the office"),
+            ("it", "Accendi la luce", "Studo", "La luce di Lo Studio", "lo studio"),
+            ("it", "Accendi la luce", "Studo", "La lampada studio", "la lampada studio"),
+        ):
+            with self.subTest(corrected=corrected):
+                self.setup_home([first, heard, first, corrected], manual=True)
+                rows = self.state.home_profile["items"]
+                next(row for row in rows if row["id"] == "light.lamp")["names"].append(alias)
+                self.assertEqual((await self.say("a", lang)).kind, "clarify")
+                plan = await self.say("b", lang)
+                self.assertEqual(plan.issues, ["profile-conflict"])
+                self.assertFalse(plan.targets)
+                self.call.assert_not_awaited()
+                self.assertEqual(self.runtime.vault.size, 0)
+
+    async def test_conflicting_clipped_names_do_not_release_the_recordings(self):
+        for lang, first, heard, alias, room in (
+            ("en", "Turn on the light", "Ofice light", "office light", "Office"),
+            ("en", "Turn on the light", "The ofice light", "the office light", "Office"),
+            ("en", "Turn on the light", "In the ofice light", "the office light", "Office"),
+            ("en", "Turn on the light", "The light in the ofice", "the office", "Office"),
+            ("it", "Accendi la luce", "La luce di Lo Studo", "lo studio", "Studio"),
+            ("it", "Accendi la luce", "La lampada studo", "la lampada studio", "Studio"),
+        ):
+            with self.subTest(heard=heard):
+                self.setup_home([first, heard, first, room], manual=True)
+                rows = self.state.home_profile["items"]
+                next(row for row in rows if row["id"] == "light.lamp")["names"].append(alias)
+                await self.say("a", lang)
+                plan = await self.say("b", lang)
+                self.assertFalse(plan.targets)
+                self.call.assert_not_awaited()
+                self.assertEqual(self.provider.await_count, 2)
                 self.assertEqual(self.runtime.vault.size, 0)
 
     async def test_parakeet_disagreement_and_outage(self):
@@ -195,7 +387,8 @@ class ProfileAudioTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(handler._audio)
 
     async def test_unavailable_target_is_not_a_speech_failure(self):
-        for first, answer in (("Spegni la luce", "Studio"), ("Spegni studio", "Studo")):
+        for first, answer in (("Spegni la luce", "Studio"), ("Spegni studio", "Studo"),
+                              ("Spegni la luce", "Luce studio"), ("Spegni studo", "Spegni studio")):
             self.setup_home([first, answer])
             self.state.hass_info.states["light.desk"].state = "unavailable"
             await self.say("a")

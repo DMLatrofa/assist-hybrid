@@ -19,7 +19,7 @@ import benchmark
 from action_validation import DirectLight
 from alias_admin import apply_candidate as _apply_candidate
 import overrides
-from providers import (ProviderConfig, OpenAIProvider, ProviderError,
+from providers import (ProviderConfig, OpenAIProvider, ProviderError, TerminalReply,
                        protect_secrets, redact_content)
 from benchmark import Fixture
 from const import AppState
@@ -312,10 +312,26 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                         hashlib.sha256).hexdigest()
 
     def provider_response(config):
+        def label(profile):
+            if not profile or profile.kind == "none":
+                return "Off"
+            if profile.missing_key:
+                return "Unavailable (missing key)"
+            if profile.kind == "wyoming":
+                return "Local Wyoming"
+            return "DeepSeek API" if profile.protocol == "deepseek" else "OpenAI-compatible API"
+
         effective = config.with_file_credentials(provider_credentials)
+        live = getattr(getattr(state, "stt_runtime", None), "config", None)
+        missing = [role for role in ("primary", "fallback")
+                   if (profile := getattr(effective.stt, role)) and profile.missing_key]
         return {"config": redact_content(effective.public()),
                 "revision": provider_revision(config),
-                "keys_managed": provider_credentials is not None}
+                "keys_managed": provider_credentials is not None,
+                "missing_speech_keys": missing,
+                "active_speech": ({"primary": label(live.primary), "fallback": label(live.fallback)}
+                                  if live else None),
+                "speech_restart_required": bool(live and live != effective.stt.available())}
 
     def json_body():
         if not request.is_json or (request.content_length or 0) > 40000:
@@ -365,24 +381,28 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                                 profile["api_key"] = ""
                             else:
                                 profile["api_key"] = old.api_key
-                if "stt" not in raw:
-                    # Older clients edit only the LLM profiles.
-                    raw["stt"] = asdict(current.stt)
-                if not isinstance(raw["stt"], dict):
+                speech = raw.get("stt", {})
+                if not isinstance(speech, dict):
                     raise ValueError("Invalid STT configuration")
                 for role in ("primary", "fallback"):
-                    profile = raw["stt"].get(role)
+                    profile = speech.get(role)
                     old = getattr(current.stt, role)
                     if profile is not None and not isinstance(profile, dict):
                         raise ValueError("Invalid STT profile")
                     if isinstance(profile, dict):
                         if not isinstance(profile.get("endpoint", ""), str):
                             raise ValueError("Invalid STT endpoint")
+                        key = profile.get("api_key", "")
                         if profile.get("clear_key"):
                             profile["api_key"] = ""
-                        elif not profile.get("api_key") and old:
+                        elif not isinstance(key, str) or key != key.strip():
+                            raise ValueError("Invalid STT key")
+                        elif not key and old:
                             profile["api_key"] = (old.api_key if profile.get("endpoint", "").rstrip("/")
                                                   == old.endpoint else "")
+                if "stt" not in raw:
+                    # Older clients edit only LLM profiles. Validate only newly supplied keys.
+                    raw["stt"] = asdict(current.stt)
                 raw.setdefault("extended_history", current.extended_history)
                 chat = raw.get("chat") or {}
                 if isinstance(chat, dict):
@@ -396,9 +416,7 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                 candidate.save(path)
                 state.configuration_revision += 1
             saved = provider_response(candidate)
-            missing = any(p and p["kind"] == "api" and not p["has_key"]
-                          and p["endpoint"] in ("https://api.openai.com/v1", "https://api.deepseek.com/v1")
-                          for p in saved["config"]["stt"].values())
+            missing = saved["missing_speech_keys"]
             message = ("Saved. Configure the missing speech key before restarting." if missing else
                        "Saved. Restart to activate provider changes.")
             return jsonify({**saved, "message": message})
@@ -421,6 +439,8 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                 profile = getattr(config.stt, role.removeprefix("stt_"))
                 if not profile:
                     raise ValueError()
+                if profile.missing_key:
+                    return jsonify(error="Configure the speech API key before testing."), 400
                 # Explicit test sends one second of synthetic silence only.
                 try:
                     asyncio.run(transcribe(profile, bytes(32000), AudioFormat(), "it", probe=True))
@@ -447,8 +467,8 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                 calls, _ = backend.get_tool_calls_with_history(f"Call {probe} once with no arguments.", "en", [])
                 if calls != [(probe, {})]:
                     return jsonify({"error": "Provider did not return the expected test tool call."}), 400
-            else:
-                backend.chat("Reply OK.", [])
+            elif isinstance(backend.chat("Reply OK.", []), TerminalReply):
+                return jsonify(error="The provider declined or cancelled the test."), 400
             return jsonify({"message": "Connection succeeded."})
         except (ValueError, OSError, ProviderError):
             return jsonify({"error": "Connection failed or provider not configured"}), 400

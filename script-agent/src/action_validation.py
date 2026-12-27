@@ -31,8 +31,9 @@ _LEADING_ACTION = re.compile(
     + "|".join(sorted(_ON | _OFF | _SET, key=len, reverse=True)) + r")\b\s*", re.I,
 )
 _CLIMATE_NOUNS = {"valvola", "valvole", "termosifone", "termosifoni", "termostato",
-                  "termostati", "thermostat", "thermostats", "radiatore", "radiatori"}
-_SINGULAR_CLIMATE_NOUNS = {"valvola", "termosifone", "termostato", "thermostat", "radiatore"}
+                  "termostati", "thermostat", "thermostats", "radiatore", "radiatori",
+                  "radiator", "radiators"}
+_SINGULAR_CLIMATE_NOUNS = {"valvola", "termosifone", "termostato", "thermostat", "radiatore", "radiator"}
 _TARGET_QUALIFIERS = set("""la il lo le gli i l un una uno di del della dei delle dello dell
     da dal dalla dallo dai dalle in nel nello nella nei nelle sul sulla al allo alla
     a ai alle the in at of""".split()) | _CLIMATE_NOUNS
@@ -41,12 +42,12 @@ _FILLER = set("""la il lo le gli i l un una uno di del della dei delle dello del
     luce luci lampada lampade dispositivo dispositivi stanza stanzae area piano
     ora adesso poi per favore please the light lights device devices room
     turn to at percent percentage brightness luminosita luminosità livello
-    color colore temperatura temperature riscaldamento gradi celsius kelvin k c e and
+    color colore temperatura temperature riscaldamento heating gradi celsius kelvin k c e and
     """.split()) | _ON | _OFF | _SET | _CLIMATE_NOUNS
 _TARGET_WRAPPERS = _TARGET_QUALIFIERS | {
     "please", "luce", "luci", "lampada", "lampade", "light", "lights", "lamp", "lamps",
     "dispositivo", "dispositivi", "device", "devices", "stanza", "room",
-    "riscaldamento", "heating", "radiator",
+    "riscaldamento", "heating",
 }
 _SMALL = ["zero", "uno", "due", "tre", "quattro", "cinque", "sei", "sette",
           "otto", "nove", "dieci", "undici", "dodici", "tredici",
@@ -454,6 +455,12 @@ def _spoken_alias_allowed(state, tool, field, target, label, info):
 
 
 
+def missing_letter(value, name):
+    """A single omission can identify a conflicting name, never authorize a call."""
+    return len(name) == len(value) + 1 and any(
+        name[:i] + name[i + 1:] == value for i in range(len(name)))
+
+
 def truncated_target_ids(state, text):
     """Collect possible targets of a partial name for use only as a correction guard."""
     if uncertain_command(text):
@@ -467,12 +474,15 @@ def truncated_target_ids(state, text):
     while tokens and tokens[-1] in _TARGET_WRAPPERS:
         tokens.pop()
     name = tuple(tokens)
-    if not name or not name[-1].isalpha() or len(name[-1]) < 4 or name in aliases:
+    if not name or not name[-1].isalpha() or name in aliases:
         return set()
     end = name[-1]
+    # A partial last word in "studio hob" distinguishes it from plain "studio".
+    if len(name) == 1 and len(end) < 4:
+        return set()
     return {target for alias, ids in aliases.items()
             if alias[:-1] == name[:-1] and (
-                alias[-1].startswith(end) or
+                alias[-1].startswith(end) or missing_letter(end, alias[-1]) or
                 (alias[-1].startswith(end[:4]) and abs(len(alias[-1]) - len(end)) <= 2))
             for target in ids}
 
@@ -481,11 +491,15 @@ def _mention_ids(mentions):
     return {target for _, _, ids in mentions for target in ids}
 
 
-def correction_target_conflict(state, readings):
+def correction_target_conflict(state, readings, *, room_choice=None):
     """Detect incompatible target evidence across both recordings."""
     candidates = []
     for text in readings:
-        ids = truncated_target_ids(state, text) or _mention_ids(resolve_mentions(state, text)[0])
+        # A repetition of an unresolved two-room spelling is not new evidence
+        # for the longer name. Keep the explicit base and ask for an ordinal.
+        repeated = room_choice and room_choice.contains_unresolved_name(text)
+        ids = (not repeated and truncated_target_ids(state, text)) or _mention_ids(
+            resolve_mentions(state, text)[0])
         if ids:
             candidates.append(ids)
     return bool(candidates and not set.intersection(*candidates))
@@ -552,7 +566,7 @@ def preserves_reading(state, effective, reading):
     if not _requested_domains(before).issubset(_requested_domains(after)):
         return False
     qualifiers = {"dispositivo", "dispositivi", "device", "devices", "gruppo", "gruppi", "group",
-                  "piano", "floor", "stanza", "room", "area", "riscaldamento", "ventola",
+                  "piano", "floor", "stanza", "room", "area", "riscaldamento", "heating", "ventola",
                   "luce", "luci", "lampada", "lampade"} | _CLIMATE_NOUNS
     return (set(before) & qualifiers).issubset(after)
 
@@ -890,7 +904,7 @@ def _requested_domains(tokens):
     result = set()
     for domain, names in {
         "light": {"luce", "luci", "lampada", "lampade", "light", "lights", "lamp", "lamps"},
-        "climate": _CLIMATE_NOUNS | {"riscaldamento"},
+        "climate": _CLIMATE_NOUNS | {"riscaldamento", "heating"},
         "switch": {"interruttore", "interruttori", "switch", "switches"},
         "cover": {"tapparella", "tapparelle", "cover", "covers"},
     }.items():

@@ -271,6 +271,80 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(self.client.post("/settings/providers/test", json={"role":"chat"}).status_code, 200)
             call.assert_called_once()
 
+    def test_saved_local_choice_does_not_hide_still_active_cloud_speech(self):
+        from stt import SttRuntime, SttConfig, SttProfile
+        primary = SttProfile(kind="api", protocol="deepseek", endpoint="https://api.deepseek.com/v1",
+                             api_key="fixture-live-key")
+        self.state.stt_runtime = SttRuntime(SttConfig(primary))
+        cfg = {"mode": "local", "stt": {"primary": {"kind": "wyoming", "endpoint": "tcp://whisper:10300"}}}
+        ProviderConfig.parse(cfg).save(self.state.provider_path)
+        data = self.client.get("/settings/providers").get_json()
+        self.assertEqual(data["config"]["stt"]["primary"]["kind"], "wyoming")
+        self.assertEqual(data["active_speech"]["primary"], "DeepSeek API")
+        self.assertTrue(data["speech_restart_required"])
+        self.assertNotIn("fixture-live-key", str(data))
+
+    def test_missing_official_speech_key_is_reported_after_reload_and_before_probe(self):
+        from unittest.mock import patch
+        raw = {"mode": "hybrid", "stt": {"primary": {"kind": "api", "protocol": "deepseek",
+                                                     "endpoint": "https://api.deepseek.com/v1/tools/asr"}}}
+        ProviderConfig.parse(raw).save(self.state.provider_path)
+        data = self.client.get("/settings/providers").get_json()
+        self.assertEqual(data["missing_speech_keys"], ["primary"])
+        with patch("aiohttp.ClientSession", side_effect=AssertionError("network opened")):
+            reply = self.client.post("/settings/providers/test", json={"role": "stt_primary"})
+        self.assertEqual(reply.status_code, 400)
+        self.assertIn("key", reply.get_json()["error"].lower())
+
+    def test_blank_mounted_key_cannot_turn_an_empty_chat_reply_into_text(self):
+        from unittest.mock import patch
+        import providers
+        with patch.object(providers, "_SECRETS", set()):
+            providers.protect_secrets(["   ", "valid-secret"])
+            self.assertEqual(providers.redact_content("   "), "   ")
+            self.assertEqual(providers.redact_content("valid-secret"), "[redacted]")
+            self.assertEqual(providers._redact("a b", " "), "a b")
+
+    def test_invalid_speech_key_is_not_displayed_as_saved_or_accepted_on_update(self):
+        for key in ("   ", " padded"):
+            with self.subTest(key=key):
+                raw = {"mode": "hybrid", "stt": {"primary": {"kind": "api", "protocol": "deepseek",
+                       "endpoint": "https://api.deepseek.com/v1", "api_key": key}}}
+                ProviderConfig.parse(raw).save(self.state.provider_path)
+                data = self.client.get("/settings/providers").get_json()
+                self.assertEqual(data["missing_speech_keys"], ["primary"])
+                self.assertFalse(data["config"]["stt"]["primary"]["has_key"])
+                response = self.client.post("/settings/providers", json={"config": raw, "revision": data["revision"]})
+                self.assertEqual(response.status_code, 400)
+
+    def test_old_client_can_edit_chat_while_legacy_speech_key_needs_replacement(self):
+        raw = {"mode": "hybrid", "stt": {
+            "primary": {"kind": "wyoming", "endpoint": "tcp://whisper:10300"},
+            "fallback": {"kind": "api", "protocol": "deepseek", "endpoint": "https://api.deepseek.com/v1",
+                         "api_key": " padded"}}}
+        saved = ProviderConfig.parse(raw)
+        saved.save(self.state.provider_path)
+        data = self.client.get("/settings/providers").get_json()
+        data["config"].pop("stt")
+        data["config"]["extended_history"] = True
+        response = self.client.post("/settings/providers", json=data)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["config"]["extended_history"])
+        self.assertEqual(response.get_json()["missing_speech_keys"], ["fallback"])
+        self.assertEqual(ProviderConfig.load(self.state.provider_path).stt, saved.stt)
+
+    def test_explicit_speech_key_removal_discards_unsubmitted_replacement(self):
+        raw = {"mode": "hybrid", "stt": {"primary": {
+            "kind": "api", "protocol": "deepseek", "endpoint": "https://api.deepseek.com/v1",
+            "api_key": "old-credential"}}}
+        ProviderConfig.parse(raw).save(self.state.provider_path)
+        data = self.client.get("/settings/providers").get_json()
+        data["config"]["stt"]["primary"].update(clear_key=True, api_key=" padded")
+        response = self.client.post("/settings/providers", json=data)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["missing_speech_keys"], ["primary"])
+        self.assertEqual(ProviderConfig.load(self.state.provider_path).stt.primary.api_key, "")
+
     def test_instruction_edit_conflict_and_path(self):
         self.assertEqual(self.client.post("/settings/instructions", json={
             "name":"AGENT", "previous":"", "content":"hello"}).status_code, 200)

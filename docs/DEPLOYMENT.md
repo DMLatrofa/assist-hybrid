@@ -134,6 +134,8 @@ docker compose --env-file script-agent/cpu.env -f script-agent/compose.cpu.yaml 
 
 Run `./hybrid backup` to briefly stop this service, create a private settings archive in `script-agent/backups/` and start it again if it was running. Use a maintenance window. Archives include saved discovery exceptions, the script routing marker, the home profile, saved provider settings, overrides, the alias chat policy and supported instruction files. Protect archives because these files can describe your home. Store credentials, environment files and Home Assistant backups separately. Models, runtime sessions and recordings are excluded.
 
+New archives record which one-time Wyoming switch has already run. Restoring with the same request ID prevents that switch from overriding a speech API you selected later. Managed setup still configures Wyoming if the primary engine is off in Hybrid mode. Older backups may lack the request ID. Review the speech settings before starting the restored service.
+
 Restore to an **empty** volume. On another host initialize the checkout first, set the deployment values, copy the archive into `script-agent/backups/` and build the image. Use the actual archive basename below.
 
 ```sh

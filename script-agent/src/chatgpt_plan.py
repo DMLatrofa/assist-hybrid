@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import hmac
 import json
@@ -49,6 +49,8 @@ class _UpstreamError(ProviderError):
         self.code = code if isinstance(code, str) else None
         self.param = param if isinstance(param, str) else None
         self.status = response.status_code
+        self.invalid_token = self.status == 401 and self.code == "invalid_token"
+        self.refusal = None
         self.request_id = response.headers.get("x-request-id")
         self.body_shape = tuple(k for k in ("error", "detail", "code") if k in body)
         super().__init__(f"ChatGPT request failed (HTTP {self.status}).")
@@ -140,19 +142,30 @@ def responses_payload(payload):
     return body
 
 
-def _reply(text, calls=None):
-    return {"choices": [{"message": {"content": text, "tool_calls": calls or []}}]}
+def _reply(text, calls=None, *, terminal=False):
+    message = {"content": text, "tool_calls": calls or []}
+    if terminal:
+        message["terminal"] = True
+    return {"choices": [{"message": message}]}
+
+
+def _declined(text=None):
+    text = text.strip() if isinstance(text, str) else ""
+    return _reply(text or "ChatGPT declined this request.", terminal=True)
+
+
+def _refusal(output):
+    for item in output:
+        if item.get("type") == "message":
+            for part in item.get("content", []):
+                if part.get("type") == "refusal":
+                    return _declined(part.get("refusal"))
 
 
 def _completed(response, allowed):
     _check(response["status"] == "completed" and isinstance(response["output"], list))
-    for item in response["output"]:
-        if item["type"] == "message" and item.get("status", "completed") == "completed":
-            for part in item["content"]:
-                if part["type"] == "refusal":
-                    refusal = part.get("refusal")
-                    _check(isinstance(refusal, str))
-                    return _reply(refusal.strip() or "ChatGPT declined this request.")
+    if refusal := _refusal(response["output"]):
+        return refusal
     text, calls = [], []
     for item in response["output"]:
         kind = item["type"]
@@ -175,9 +188,7 @@ def _completed(response, allowed):
     return _reply("".join(text), calls)
 
 
-def _stream(response, allowed, deadline):
-    if response.status_code != 200:
-        raise _http_error(response)
+def _events(response, deadline):
     total = 0
     buffer = bytearray()
     for chunk in response.iter_bytes():
@@ -188,16 +199,52 @@ def _stream(response, allowed, deadline):
             line, _, buffer = buffer.partition(b"\n")
             if not line.startswith(b"data:"):
                 continue
-            event = json.loads(line[5:])
-            if event["type"] == "error":
+            yield json.loads(line[5:])
+
+
+def _stream(response, allowed, deadline):
+    if response.status_code != 200:
+        raise _http_error(response)
+    refusal = None
+    try:
+        for event in _events(response, deadline):
+            kind = event["type"]
+            if kind == "response.refusal.done":
+                refusal = _declined(event.get("refusal"))
+            if kind == "response.refusal.delta":
+                refusal = refusal or _declined()
+            if kind in ("response.content_part.added", "response.content_part.done"):
+                part = event["part"]
+                if part["type"] == "refusal":
+                    refusal = _declined(part.get("refusal"))
+            if kind == "response.output_item.done" and (reply := _refusal([event["item"]])):
+                refusal = reply
+            if kind == "error":
                 raise _UpstreamError(response, event)
-            if event["type"] == "response.failed":
-                raise _UpstreamError(response, event["response"])
-            if event["type"] == "response.incomplete":
+            if kind in ("response.failed", "response.incomplete"):
+                refusal = _refusal(event["response"].get("output", [])) or refusal
+                if kind == "response.failed":
+                    raise _UpstreamError(response, event["response"])
+                if refusal:
+                    return refusal
+                details = event["response"].get("incomplete_details")
+                if isinstance(details, dict) and details.get("reason") == "content_filter":
+                    return _declined()
                 raise ProviderError("Incomplete ChatGPT response")
-            if event["type"] == "response.completed":
+            if kind == "response.completed":
+                if refusal:
+                    return _refusal(event["response"]["output"]) or refusal
                 return _completed(event["response"], allowed)
-    raise ProviderError("Incomplete ChatGPT stream")
+        raise ProviderError("Incomplete ChatGPT stream")
+    except _UpstreamError as error:
+        # A refusal and a plan usage limit can arrive in the same stream.
+        error.refusal = refusal
+        raise
+    except (ProviderError, httpx.HTTPError, OSError, AttributeError, KeyError, TypeError, ValueError):
+        # A partial refusal must never become permission to try another provider.
+        if refusal:
+            return refusal
+        raise
 
 
 class ChatGPTPlan:
@@ -308,7 +355,8 @@ class ChatGPTPlan:
             if record:
                 self._clear_credentials(record)
             if not record.get("refresh_token"):
-                return True
+                # Reduced consent may leave a registration without a token to revoke.
+                return False
             try:
                 with _client() as client:
                     url = _json(client, AUTH + "/.well-known/openid-configuration")["revocation_endpoint"]
@@ -353,10 +401,23 @@ class ChatGPTPlan:
         if record.get("state") == "usage-limit":
             raise ProviderError(f"ChatGPT plan usage is paused. Review usage at {USAGE_URL}.")
 
+    def _api_error(self, error, record, access_token):
+        """Apply API failures under the session lock, without replaying a request."""
+        if error.code == USAGE_LIMIT:
+            record["state"] = "usage-limit"
+            self._save(record)
+        elif error.invalid_token and record["access_token"] == access_token:
+            # A concurrent refresh may already have rotated the rejected token.
+            self._clear_credentials(record, "sign-in-required")
+
     def models(self):
         with self.lock, _client() as client:
             record = self._access(client)
-            result = _json(client, API + "/models", token=record["access_token"])
+            try:
+                result = _json(client, API + "/models", token=record["access_token"])
+            except _UpstreamError as error:
+                self._api_error(error, record, record["access_token"])
+                raise
             rows = [{"slug": m["slug"], "name": m["display_name"]} for m in result["models"]
                     if m.get("visibility") == "list" and m.get("slug") and m.get("display_name")]
             _check(rows)
@@ -379,11 +440,10 @@ class ChatGPTPlan:
         if session_ended.is_set():
             raise _SessionChanged
 
-    def _respond(self, client, payload, record, deadline, session_ended):
+    def _send(self, client, payload, record, deadline, session_ended):
         body = responses_payload(payload)
         if body["model"] == "auto":
             body["model"] = record["models"][0]["slug"]
-        allowed = {t["function"]["name"] for t in payload.get("tools", [])}
         request = client.build_request("POST", API + "/responses",
                                        headers={"Accept": "text/event-stream"}, json=body)
         with self._request_lock(deadline):
@@ -393,19 +453,32 @@ class ChatGPTPlan:
             request.headers["Authorization"] = "Bearer " + current["access_token"]
             # Admit the request before sign-out can clear this session.
             # The lock is released as soon as the response headers arrive.
-            response = client.send(request, stream=True)
+            return client.send(request, stream=True), current["access_token"]
+
+    def _respond(self, client, payload, record, deadline, session_ended):
         try:
-            return _stream(response, allowed, deadline)
+            try:
+                response, token = self._send(client, payload, record, deadline, session_ended)
+                with closing(response):
+                    allowed = {t["function"]["name"] for t in payload.get("tools", [])}
+                    return _stream(response, allowed, deadline)
+            finally:
+                self._check_session(session_ended)
         except _UpstreamError as error:
-            if error.code == USAGE_LIMIT:
-                with self._request_lock(deadline):
+            if error.code == USAGE_LIMIT or error.invalid_token:
+                # A known account transition must survive expiry of the request deadline.
+                with self.lock:
                     self._check_session(session_ended)
-                    current = self._read()
-                    current["state"] = "usage-limit"
-                    self._save(current)
+                    try:
+                        self._api_error(error, self._read(), token)
+                    except (ProviderError, OSError, ValueError):
+                        if not error.refusal:
+                            raise
+            if error.refusal:
+                return error.refusal
+            if error.code == "content_filter":
+                return _declined()
             raise
-        finally:
-            response.close()
 
     def transport(self, profile, payload):
         try:
@@ -414,12 +487,9 @@ class ChatGPTPlan:
                 with self._request_lock(deadline):
                     record = self._access(client)
                     session_ended = self.session_ended
-                try:
-                    return self._respond(client, payload, record, deadline, session_ended)
-                finally:
-                    self._check_session(session_ended)
+                return self._respond(client, payload, record, deadline, session_ended)
         except _SessionChanged:
-            return _reply("The ChatGPT session changed. Please try again.")
+            return _reply("The ChatGPT session changed. Please try again.", terminal=True)
         except (httpx.HTTPError, OSError, AttributeError, IndexError, KeyError, TypeError, ValueError):
             raise ProviderError("ChatGPT unavailable. Check sign-in and usage.") from None
 

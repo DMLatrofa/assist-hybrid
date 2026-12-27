@@ -18,7 +18,7 @@ from zipfile import ZipFile
 import numpy as np
 from home_profile import write_json
 from italian_stt import MODEL_FILES, PROMPTS, _build_decoder, model_dir, verify_model
-from providers import ProviderConfig, _is_lan, initial_providers
+from providers import ProviderConfig, _is_lan, initial_providers, wyoming_request_id
 from stt import SttProfile
 import vosk_worker
 
@@ -182,7 +182,7 @@ def log_speech_routes(speech):
             return "local Wyoming"
         return "DeepSeek speech API" if profile.protocol == "deepseek" else "OpenAI-compatible speech API"
 
-    print(f"Speech recognition primary: {engine(speech.primary)}. Fallback: {engine(speech.fallback)}.", flush=True)
+    print(f"Saved speech recognition primary: {engine(speech.primary)}. Fallback: {engine(speech.fallback)}.", flush=True)
 
 
 def install(data, languages=None):
@@ -192,7 +192,10 @@ def install(data, languages=None):
     managed = os.getenv("HYBRID_SPEECH_MODE") in ("managed", "external")
     request = os.getenv("HYBRID_WYOMING_SETUP_ID", "") if managed else ""
     applied = data / ".wyoming-setup.json"
-    switching = bool(request) and (not applied.exists() or applied.read_text() != json.dumps(request))
+    marker = wyoming_request_id(request) if request else None
+    # Older installations wrote the unmodified request, including manually chosen IDs.
+    switching = bool(request) and (not applied.exists() or applied.read_text() not in (
+        json.dumps(request), json.dumps(marker)))
     if languages is None:
         languages = requested_languages()
     if not languages:
@@ -210,6 +213,7 @@ def install(data, languages=None):
     profile = stored
     if switching or not existing or managed:
         primary = SttProfile.parse({"kind": "wyoming", "endpoint": os.getenv("WYOMING_STT", ""),
+                                    "model": speech.primary.model if speech.primary.kind == "wyoming" else "",
                                     "timeout": speech.primary.timeout})
         fallback = speech.fallback
         if switching and fallback and fallback.kind == "api":
@@ -254,7 +258,7 @@ def install(data, languages=None):
     if not existing or profile != stored:
         profile.save(cfg)
     if switching:
-        write_json(applied, request)
+        write_json(applied, marker)
     log_speech_routes(profile.stt)
 
 

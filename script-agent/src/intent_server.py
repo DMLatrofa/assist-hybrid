@@ -120,10 +120,15 @@ class ScriptAgentEventHandler(AsyncEventHandler):
                 return False
             self._speech_runtime = runtime
             self._speech_revision = None
-            if (getattr(runtime, "accelerator", None)
-                    or runtime.config.fallback and hasattr(self.state, "configuration_lock")):
-                lock = self.state.configuration_lock
-                if lock.acquire(blocking=False):
+            lock = getattr(self.state, "configuration_lock", None)
+            if lock is not None:
+                if not getattr(runtime, "accelerator", None) and not runtime.config.fallback:
+                    # Plain STT needs only the revision. Another room can hold the
+                    # lock during dispatch. AudioStop and the coordinator both
+                    # reject this turn if a configuration change intervenes.
+                    if not self.state.model_rebuilding.is_set():
+                        self._speech_revision = self.state.configuration_revision
+                elif lock.acquire(blocking=False):
                     try:
                         if not self.state.model_rebuilding.is_set():
                             self._speech_revision = self.state.configuration_revision

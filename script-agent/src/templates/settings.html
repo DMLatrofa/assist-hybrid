@@ -45,6 +45,8 @@
     Diagnostics shows which engine supplied the transcript.</p>
     {% endif %}
     <p class="muted">A primary STT API receives every recording. A fallback STT API receives both recordings only after an unsuccessful clarification. Choose Hybrid or API only for cloud profiles. Fallback retains up to 30 seconds per turn temporarily. Changes take effect after restart. A chat fallback requires a primary chat provider. API connection tests may incur charges.</p>
+    <p id="active-speech" role="status"></p>
+    <p id="missing-speech-keys" role="alert" hidden></p>
     <form id="provider-form" class="prompt-form">
       <label>Mode <select id="provider-mode"><option value="local">Local</option><option value="hybrid">Hybrid</option><option value="api">API only</option></select></label>
       <div id="provider-profiles"></div>
@@ -209,7 +211,15 @@ effective runtime configuration.</p>
   let planModels = [];
   const modelViews = [];
   {% if chatgpt_enabled %}{% include "chatgpt.js" %}{% endif %}
-  function show(config, keysManaged) {
+  function show(data) {
+    const {config, keys_managed: keysManaged, active_speech: live, missing_speech_keys: missing} = data;
+    document.getElementById("active-speech").textContent = live ?
+      `Running now · Primary ${live.primary} · After clarification ${live.fallback}` +
+      (data.speech_restart_required ? ". Restart to apply the saved speech settings." : "") : "";
+    const warning = document.getElementById("missing-speech-keys");
+    warning.hidden = !missing?.length;
+    warning.textContent = missing?.length ?
+      `Missing speech API key for ${missing.join(" and ")}. Requests to this service will be disabled.` : "";
     modelViews.length = 0;
     document.getElementById("provider-mode").value = config.mode;
     document.getElementById("extended-history").checked = config.extended_history === true;
@@ -333,7 +343,10 @@ effective runtime configuration.</p>
       test.addEventListener("click", async () => {
         if (!confirm(role.startsWith("stt_") ? "Send synthetic silence to the saved STT provider? This may incur charges." : "Send a test request to the saved provider? This may incur charges.")) return;
         try { status.textContent = (await json("{{ url_for('provider_test') }}", {role})).message; }
-        catch (e) { status.textContent = e.message; }
+        catch (e) {
+          status.textContent = e.message;
+          if (planEnabled && !role.startsWith("stt_")) await planRequest();
+        }
       });
       group.append(test); container.append(group);
     }
@@ -350,7 +363,7 @@ effective runtime configuration.</p>
     checkRecipient();
   }
   const providerUrl = "{{ url_for('provider_settings') }}";
-  try { const data = await json(providerUrl); revision = data.revision; show(data.config, data.keys_managed); }
+  try { const data = await json(providerUrl); revision = data.revision; show(data); }
   catch (e) { status.textContent = e.message; }
   providerForm.addEventListener("submit", async event => {
     event.preventDefault();
@@ -370,7 +383,7 @@ effective runtime configuration.</p>
     if (config.chat.kind === "none" && config.chat_fallback.kind !== "none") {
       status.textContent = "Select a primary chat provider before adding a fallback."; return;
     }
-    try { const data = await json(providerUrl, {config, revision}); revision = data.revision; show(data.config, data.keys_managed); status.textContent = data.message; }
+    try { const data = await json(providerUrl, {config, revision}); revision = data.revision; show(data); status.textContent = data.message; }
     catch (e) { status.textContent = e.message; }
   });
   const select = document.getElementById("instruction-file");

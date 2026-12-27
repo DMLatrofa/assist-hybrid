@@ -13,7 +13,7 @@ import time
 import urllib.parse
 import wave
 from collections import OrderedDict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import aiohttp
 from wyoming.asr import Transcribe, Transcript
@@ -104,7 +104,7 @@ class AudioVault:
     def bind(self, session, turn, token):
         self.expire()
         r = self.records.get(turn)
-        if not (valid_ref(session) and r and r.session is None and valid_ref(token)
+        if not (valid_session(session) and r and r.session is None and valid_ref(token)
                 and (r.expected_session is None or r.expected_session == session)
                 and hmac.compare_digest(r.token, token)):
             return False
@@ -132,8 +132,13 @@ class AudioVault:
                 self._remove(turn)
 
 
+def valid_session(value):
+    """Match the bridge's opaque Home Assistant conversation IDs."""
+    return isinstance(value, str) and 0 < len(value) <= 128
+
+
 def valid_ref(value):
-    return isinstance(value, str) and 0 < len(value) <= 128 and value.isascii() and all(
+    return valid_session(value) and value.isascii() and all(
         c.isalnum() or c in "-_" for c in value)
 
 
@@ -181,13 +186,26 @@ class SttProfile:
         return cls(kind, endpoint, model, timeout, key, protocol)
 
     @property
+    def has_key(self):
+        return bool(self.api_key) and self.api_key == self.api_key.strip()
+
+    @property
+    def missing_key(self):
+        if self.kind != "api" or self.has_key:
+            return False
+        if self.api_key:  # Never send malformed credentials, even to a custom endpoint.
+            return True
+        host = urllib.parse.urlsplit(self.endpoint).hostname or ""
+        return host.rstrip(".") in ("api.openai.com", "api.deepseek.com")
+
+    @property
     def clarify_disagreement(self):
         return self.kind == "api" and (self.protocol == "deepseek"
                                        or self.endpoint == "https://api.openai.com/v1")
 
     def public(self):
         return {"kind": self.kind, "endpoint": self.endpoint, "model": self.model,
-                "timeout": self.timeout, "has_key": bool(self.api_key), "protocol": self.protocol}
+                "timeout": self.timeout, "has_key": self.has_key, "protocol": self.protocol}
 
 
 @dataclass(frozen=True)
@@ -212,6 +230,13 @@ class SttConfig:
         if mode == "api" and any(x and x.kind not in ("api", "none") for x in (p, f)):
             raise ValueError("API mode cannot use local STT")
         return cls(p, f)
+
+    def available(self):
+        # A missing fallback must not retain audio or displace local Wyoming
+        # on disagreement. Never promote another engine to primary.
+        if self.fallback and self.fallback.missing_key:
+            return replace(self, fallback=None)
+        return self
 
     def public(self):
         return {"primary": self.primary.public(),
@@ -240,6 +265,8 @@ class SttUnavailable(SttError):
 async def transcribe(profile, audio, fmt, language, *, probe=False):
     if not fmt.valid() or not audio or len(audio) > MAX_AUDIO or len(audio) % 2:
         raise SttError("Invalid audio")
+    if profile.missing_key:
+        raise SttError("Missing speech API key")
     try:
         async with asyncio.timeout(profile.timeout):
             if profile.kind == "wyoming":
@@ -261,7 +288,7 @@ async def transcribe(profile, audio, fmt, language, *, probe=False):
                     while (event := await client.read_event()) is not None:
                         if Transcript.is_type(event.type):
                             result = Transcript.from_event(event).text
-                            if isinstance(result, str) and result.strip():
+                            if isinstance(result, str) and (probe or result.strip()):
                                 return result.strip()[:4000]
                         if Error.is_type(event.type):
                             break
@@ -313,7 +340,7 @@ def speech_language(language):
 class SttRuntime:
     def __init__(self, config, vault=None, provider=transcribe, *, diagnostics=None, accelerator=None,
                  observer=None, simple_enabled=False):
-        self.config = config
+        self.config = config.available()
         self.vault = vault or AudioVault()
         self.provider = provider
         self.accelerator = accelerator if config.primary.kind == "wyoming" else None
@@ -492,7 +519,7 @@ class SttRuntime:
             raise SttError("Voice trial requires local STT")
         lang = speech_language(language)
         observer = self.observers.get(lang)
-        trace = {"language": lang} if all(map(valid_ref, (session, turn, token))) else None
+        trace = {"language": lang} if valid_session(session) and valid_ref(turn) and valid_ref(token) else None
         result = None
         try:
             result = await self.run(self.config.primary, audio, fmt, language, "primary", trace=trace,
@@ -514,7 +541,8 @@ class SttRuntime:
                         self.audio_debug.set_vosk(item_id, {"status": "error"})
         if trial:
             return ""
-        if result and (self.config.fallback or self.accelerator) and valid_ref(session):
+        # A transcript still belongs to its original configuration when audio retention is off.
+        if result and (revision is not None or self.config.fallback or self.accelerator) and valid_session(session):
             self.vault.put(turn, token, audio, fmt, session, retain=bool(self.config.fallback))
             record = self.vault.records[turn]
             record.language = lang
@@ -532,7 +560,7 @@ class SttRuntime:
             raise SttError("Local fallback unavailable")
         if not fallback or len(turns) != 2:
             raise SttError("Fallback unavailable")
-        if not valid_ref(session) or not all(map(valid_ref, turns)) or turns[0] == turns[1]:
+        if not valid_session(session) or not all(map(valid_ref, turns)) or turns[0] == turns[1]:
             raise SttError("Audio unavailable")
         records = [self.vault.get(session, turn) for turn in turns]
         if not all(record and record.audio for record in records):

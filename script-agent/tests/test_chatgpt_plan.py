@@ -1,5 +1,5 @@
 """Offline account, browser callback and tool boundaries. No household data."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import json
 import os
 from pathlib import Path
@@ -18,7 +18,7 @@ import jwt
 
 import chatgpt_plan as cp
 import chatgpt_web
-from providers import ChatRouter, ProviderConfig, ProviderError, initial_providers
+from providers import ChatRouter, ProviderConfig, ProviderError, TerminalReply, initial_providers
 from web_security import install_admin_security
 from web_server import make_web_server
 
@@ -43,7 +43,9 @@ class PlanTests(unittest.TestCase):
         self.subject = "sample"
         self.output = [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}]
         self.event = "response.completed"
+        self.stream_events = None
         self.exchange_error = self.refresh_error = self.refresh_scope = self.responses_error = None
+        self.models_error = None
         self.transport = httpx.MockTransport(self.respond)
         stub = patch.object(cp, "_client", lambda *args: httpx.Client(transport=self.transport))
         stub.start()
@@ -92,6 +94,9 @@ class PlanTests(unittest.TestCase):
             return httpx.Response(200)
         self.assertEqual(request.headers["Authorization"], "Bearer opaque-access")
         if url == cp.API+"/models":
+            if self.models_error:
+                status, payload = self.models_error
+                return httpx.Response(status, json=payload)
             return httpx.Response(200, json={"models": [
                 {"visibility": "list", "slug": "one", "display_name": "One"},
                 {"visibility": "hidden", "slug": "two", "display_name": "Two"}]})
@@ -102,7 +107,8 @@ class PlanTests(unittest.TestCase):
             if status != 200:
                 return httpx.Response(status, json=body, headers={"x-request-id": "fake-request"})
             data.update(body)
-        return httpx.Response(200, content="data: "+json.dumps(data)+"\n\n")
+        stream = "".join("data: "+json.dumps(event)+"\n\n" for event in self.stream_events or [data])
+        return httpx.Response(200, content=stream)
 
     def settings(self, action):
         return self.client.post("/settings/chatgpt", json={"action": action},
@@ -200,6 +206,60 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(self.plan._read(), original)
                 self.assertEqual(self.chat(), "OK")
 
+    def test_disconnect_after_reduced_consent_does_not_claim_remote_revocation(self):
+        self.scope = "openid offline_access"
+        self.assertEqual(self.finish(self.start()), "chatgpt-consent-required")
+        disconnected = self.settings("disconnect").json
+        self.assertEqual(disconnected["state"], "signed-out")
+        self.assertFalse(disconnected["revoked"])
+
+    def test_invalid_access_token_stops_requests_until_new_sign_in(self):
+        for endpoint in ("responses", "models"):
+            with self.subTest(endpoint=endpoint):
+                self.finish(self.start())
+                original = self.plan._read()
+                count = len(self.sent)
+                setattr(self, endpoint + "_error", (401, {"error": {"code": "invalid_token"}}))
+                with self.assertRaises(ProviderError):
+                    (self.chat if endpoint == "responses" else self.plan.models)()
+                self.assertEqual(self.plan.status(), {
+                    "connected": False, "state": "sign-in-required", "models": [],
+                })
+                self.assertEqual(self.plan._read()["client_id"], original["client_id"])
+                self.assertNotIn("refresh_token", self.plan._read())
+                self.assertNotIn("access_token", self.plan._read())
+                with self.assertRaises(ProviderError):
+                    self.chat()
+                self.assertEqual(len(self.sent), count + 1)
+                setattr(self, endpoint + "_error", None)
+                self.assertEqual(self.finish(self.start()), "chatgpt-connected")
+                self.assertEqual(self.chat(), "OK")
+
+    def test_unclassified_auth_failure_preserves_session(self):
+        self.finish(self.start())
+        original = self.plan._read()
+        self.responses_error = 401, {"detail": "Temporary failure"}
+        with self.assertRaises(ProviderError):
+            self.chat()
+        self.assertEqual(self.plan._read(), original)
+        self.responses_error = None
+        self.assertEqual(self.chat(), "OK")
+
+    def test_invalid_token_from_earlier_request_cannot_clear_rotated_credentials(self):
+        self.finish(self.start())
+        self.responses_error = 401, {"error": {"code": "invalid_token"}}
+        read = cp._stream
+
+        def delayed_error(*args):
+            # Another worker refreshed while the old response was in flight.
+            self.plan._save(dict(self.plan._read(), access_token="new-access", refresh_token="new-refresh"))
+            return read(*args)
+
+        with patch.object(cp, "_stream", delayed_error), self.assertRaises(ProviderError):
+            self.chat()
+        self.assertEqual(self.plan._read()["access_token"], "new-access")
+        self.assertEqual(self.plan.status()["state"], "connected")
+
     def test_invalid_refresh_disables_plan_and_reuses_registration_on_sign_in(self):
         for code in sorted(cp.INVALID_REFRESH):
             with self.subTest(code=code):
@@ -263,6 +323,53 @@ class PlanTests(unittest.TestCase):
         self.responses_error = None
         self.assertEqual(self.chat(), "OK")
 
+    def test_server_error_can_fall_back_while_session_lock_is_busy(self):
+        self.finish(self.start())
+        streaming, proceed = Event(), Event()
+        fallback = Mock()
+        fallback.chat.return_value = "Fallback answer"
+
+        class Stream(httpx.SyncByteStream):
+            def __iter__(self):
+                streaming.set()
+                if proceed.wait(5):
+                    yield b'data: {"type":"error","code":"server_error"}\n\n'
+
+        self.transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=Stream()))
+        with ThreadPoolExecutor(1) as pool:
+            reply = pool.submit(self.router(fallback).chat, "hello", [])
+            self.assertTrue(streaming.wait(5))
+            with self.plan.lock:  # A concurrent model refresh is still pending.
+                proceed.set()
+                self.assertIn(reply, wait([reply], timeout=2).done)
+                self.assertEqual(reply.result(), "Fallback answer")
+
+    def test_account_errors_survive_expired_request_deadline(self):
+        for status, code, state in [(429, cp.USAGE_LIMIT, "usage-limit"),
+                                    (401, "invalid_token", "sign-in-required")]:
+            with self.subTest(code=code):
+                self.finish(self.start())
+                self.responses_error = status, {"error": {"code": code}}
+                with patch.object(cp, "time", wraps=time) as clock:
+                    clock.monotonic.return_value = 100
+
+                    def delayed(request):
+                        response = self.respond(request)
+                        clock.monotonic.return_value = 131
+                        return response
+
+                    self.transport = httpx.MockTransport(delayed)
+                    with self.assertRaises(ProviderError):
+                        self.chat()
+                self.transport = httpx.MockTransport(self.respond)
+                self.assertEqual(self.plan.status()["state"], state)
+                self.responses_error = None
+                count = len(self.sent)
+                with self.assertRaises(ProviderError):
+                    self.chat()
+                self.assertEqual(len(self.sent), count)
+                self.plan.resume()
+
     def test_non_plan_rate_limit_keeps_chatgpt_available(self):
         self.finish(self.start())
         self.responses_error = 429, {"error": {"code": "rate_limit_exceeded"}}
@@ -270,6 +377,18 @@ class PlanTests(unittest.TestCase):
             self.chat()
         self.assertEqual(self.plan.status()["state"], "connected")
         self.responses_error = None
+        self.assertEqual(self.chat(), "OK")
+
+    def test_usage_limit_on_model_refresh_pauses_chat_until_resumed(self):
+        self.finish(self.start())
+        self.models_error = 429, {"error": {"code": cp.USAGE_LIMIT}}
+        self.assertEqual(self.settings("models").status_code, 400)
+        self.assertEqual(self.plan.status()["state"], "usage-limit")
+        count = len(self.sent)
+        with self.assertRaises(ProviderError):
+            self.chat()
+        self.assertEqual(len(self.sent), count)
+        self.assertEqual(self.settings("resume").json["state"], "connected")
         self.assertEqual(self.chat(), "OK")
 
     def test_sign_out_cancels_preparing_request(self):
@@ -335,6 +454,110 @@ class PlanTests(unittest.TestCase):
         provider.reload([{"type": "function", "function": {"name": "light"}}])
         self.assertEqual(provider.get_tool_calls_with_history("turn off", "en", []),
                          ([], "I cannot help with that request."))
+
+    def test_interrupted_refusal_never_sends_history_to_fallback(self):
+        self.finish(self.start())
+        part = {"type": "refusal", "refusal": "Declined."}
+        delta = {"type": "response.refusal.delta", "delta": "Decli"}
+        done = {"type": "response.refusal.done", "refusal": "Declined."}
+        incomplete = {"type": "response.incomplete", "response": {"status": "incomplete", "output": [
+            {"type": "message", "status": "incomplete", "content": [part]}]}}
+        for events in ([done], [delta], [delta, done], [incomplete],
+                       [{"type": "response.content_part.added", "part": {"type": "refusal"}}]):
+            with self.subTest(events=events):
+                self.stream_events = events
+                fallback = Mock()
+                result = self.router(fallback).chat("hello", [{"user": "previous", "assistant": "answer"}])
+                fallback.chat.assert_not_called()
+                self.assertIsInstance(result, TerminalReply)
+                if done in events:
+                    self.assertEqual(result, "Declined.")
+
+    def test_refusal_with_usage_limit_stops_fallback_and_pauses_plan(self):
+        self.finish(self.start())
+        part = {"type": "refusal", "refusal": "Declined."}
+        delta = {"type": "response.refusal.delta", "delta": "Decli"}
+        quota = {"type": "error", "code": cp.USAGE_LIMIT}
+        failed = {"type": "response.failed", "response": {
+            "status": "failed", "error": {"code": cp.USAGE_LIMIT},
+            "output": [{"type": "message", "content": [part]}]}}
+        done = {"type": "response.refusal.done", "refusal": "Declined."}
+        for events in ([delta, quota], [done, quota], [failed]):
+            with self.subTest(events=events):
+                self.stream_events = events
+                fallback = Mock()
+                reply = self.router(fallback).chat("hello", [])
+                self.assertIsInstance(reply, TerminalReply)
+                if events != [delta, quota]:
+                    self.assertEqual(reply, "Declined.")
+                fallback.chat.assert_not_called()
+                self.assertEqual(self.plan.status()["state"], "usage-limit")
+                count = len(self.sent)
+                with self.assertRaises(ProviderError):
+                    self.chat()
+                self.assertEqual(len(self.sent), count)
+                self.plan.resume()
+
+    def test_refusal_stays_terminal_if_the_quota_pause_cannot_be_saved(self):
+        self.finish(self.start())
+        self.stream_events = [{"type": "response.refusal.delta", "delta": "Decli"},
+                              {"type": "error", "code": cp.USAGE_LIMIT}]
+        fallback = Mock()
+        with patch.object(self.plan, "_save", side_effect=OSError("disk full")):
+            reply = self.router(fallback).chat("hello", [])
+        self.assertIsInstance(reply, TerminalReply)
+        fallback.chat.assert_not_called()
+
+    def test_content_filter_stops_fallback_without_blocking_ordinary_failures(self):
+        self.finish(self.start())
+        history = [{"user": "previous", "assistant": "answer"}]
+        for filtered in (True, False):
+            code = "content_filter" if filtered else "server_error"
+            reason = "content_filter" if filtered else "max_output_tokens"
+            errors = [
+                (400 if filtered else 503, {"error": {"code": code}}),
+                (200, {"type": "error", "code": code}),
+                (200, {"type": "response.failed", "response": {
+                    "status": "failed", "error": {"code": code}, "output": []}}),
+                (200, {"type": "response.incomplete", "response": {
+                    "status": "incomplete", "incomplete_details": {"reason": reason}, "output": []}}),
+            ]
+            for status, body in errors:
+                with self.subTest(status=status, body=body):
+                    self.responses_error = status, body
+                    fallback = Mock()
+                    fallback.chat.return_value = "Fallback answer"
+                    reply = self.router(fallback).chat("hello", history)
+                    if filtered:
+                        fallback.chat.assert_not_called()
+                        self.assertIsInstance(reply, TerminalReply)
+                    else:
+                        self.assertEqual(reply, "Fallback answer")
+                        fallback.chat.assert_called_once_with("hello", history, "")
+
+    def test_refusal_and_session_change_are_terminal_for_the_tool_coordinator(self):
+        self.finish(self.start())
+        profile = ProviderConfig.parse({"mode": "hybrid", "tools": PLAN}).tools
+        payload = {"model": "auto", "messages": [
+            {"role": "system", "content": "Use tools."}, {"role": "user", "content": "Turn off."},
+        ], "tools": [{"type": "function", "function": {"name": "light"}}]}
+
+        def terminal():
+            return self.plan.transport(profile, payload)["choices"][0]["message"].get("terminal", False)
+
+        self.assertFalse(terminal())
+        self.output = [{"type": "message", "content": [{"type": "refusal", "refusal": "Declined."}]}]
+        self.assertTrue(terminal())
+        self.output = [{"type": "function_call", "call_id": "id", "namespace": "home",
+                        "name": "light", "arguments": "{}"}]
+        read = cp._stream
+
+        def sign_out(*args):
+            self.plan.sign_out()
+            return read(*args)
+
+        with patch.object(cp, "_stream", sign_out):
+            self.assertTrue(terminal())
 
     def test_settings_tools_probe_requires_one_synthetic_tool_call(self):
         self.finish(self.start())

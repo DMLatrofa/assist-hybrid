@@ -27,8 +27,14 @@ def one(rows, role, name):
     return matches[0]
 
 
+def noun_forms(value):
+    """Keep the original phrase and each step of stripping its preposition and article."""
+    rest = re.sub(r"^(?:in|nel|nello|nella|di|del|dello|della|al|alla) ", "", value)
+    return value, rest, re.sub(r"^(?:the|la|il|lo|i|le) ", "", rest)
+
+
 def noun(value):
-    return re.sub(r"^(?:(?:in|nel|nello|nella|di|del|dello|della|al|alla) )?(?:(?:the|la|il|lo|i|le) )?", "", value)
+    return noun_forms(value)[-1]
 
 
 def lighting(rows, value, verb):
