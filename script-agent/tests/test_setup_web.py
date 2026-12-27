@@ -11,7 +11,8 @@ class SetupTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         (self.root/"cpu.env.example").write_bytes((setup_web.ROOT/"cpu.env.example").read_bytes())
-        self.form = dict(ha="http://192.168.10.11:8123", token="sample-ha-token", admin="sample-dashboard-password",
+        self.form = dict(ha="http://192.168.10.11:8123", token="sample-ha-token",
+                         admin="sample-dashboard-password-32-chars",
                          bind="192.168.10.12", dashboard="15026", bridge="10526", cpus="4", threads="3", memory="8",
                          speech="managed", it="on", en="on", tts_it="10226", tts_en="10227", image="prebuilt",
                          chat="sample-provider-secret", url_chat="https://example.org/v1")
@@ -67,6 +68,32 @@ class SetupTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 setup_web.save(self.root, dict(self.form, **changed))
             self.assertFalse((self.root/"cpu.env").exists())
+
+    def test_dashboard_password_minimum(self):
+        for length in (16, 31):
+            with self.assertRaisesRegex(ValueError, "at least 32 ASCII characters"):
+                setup_web.save(self.root, dict(self.form, admin="x" * length))
+            self.assertFalse((self.root / ".deployment").exists())
+        setup_web.save(self.root, dict(self.form, admin="x" * 32))
+        self.assertIn("32+ characters", setup_web.page(self.root))
+        admin_file = self.root / ".deployment" / "admin-token"
+        admin_file.write_text("x" * 31 + "\n")
+        with self.assertRaisesRegex(ValueError, "Replace the saved dashboard password"):
+            setup_web.save(self.root, dict(self.form, admin=""))
+        setup_web.save(self.root, dict(self.form, admin="x" * 32))
+        setup_web.save(self.root, dict(self.form, admin=""))
+        self.assertEqual(admin_file.read_text(), "x" * 32 + "\n")
+
+    def test_explicit_wyoming_switch_requires_voice_services(self):
+        form = dict(self.form, image="build", speech_routing="wyoming")
+        with self.assertRaisesRegex(ValueError, "managed or external voice services"):
+            setup_web.save(self.root, dict(form, speech="text"))
+        self.assertFalse((self.root / "cpu.env").exists())
+        setup_web.save(self.root, form)
+        self.assertRegex(setup_web.settings(self.root)["HYBRID_WYOMING_SETUP_ID"], r"^[0-9a-f]{32}$")
+        setup_web.save(self.root, dict(form, speech_routing="keep"))
+        self.assertNotIn("HYBRID_WYOMING_SETUP_ID", setup_web.settings(self.root))
+        self.assertIn("leaves any speech APIs active", setup_web.page(self.root))
 
     def test_chatgpt_bootstrap_and_mounted_stt_keys(self):
         import json

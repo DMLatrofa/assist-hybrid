@@ -4,6 +4,42 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/script-agent"
 compose() { docker compose --env-file cpu.env -f compose.cpu.yaml "$@"; }
+check_published_settings() {
+  compose run --rm --no-deps --pull never -T --entrypoint /usr/src/.venv/bin/python script-agent -c '
+import os
+from pathlib import Path
+from providers import ProviderConfig, load_provider_credentials
+from stt import SttProfile
+
+path = Path("/data/providers.json")
+try:
+    load_provider_credentials()
+    config = ProviderConfig.load(path)
+except (ValueError, OSError):
+    raise SystemExit("The published image cannot load the saved provider settings or credentials.") from None
+
+if os.getenv("HYBRID_START_CHATGPT") == "true":
+    raise SystemExit("The published image does not support starting with ChatGPT.")
+
+primary, fallback = config.stt.primary, config.stt.fallback
+if any(os.getenv(flag) == "true" for flag in ("INSTALL_ITALIAN_SPEECH", "INSTALL_ENGLISH_SPEECH")):
+    if config.mode == "api" or primary.kind == "api":
+        raise SystemExit("Switch speech recognition to Wyoming on a local build before downgrading with local voice services.")
+    if os.getenv("HYBRID_WYOMING_SETUP_ID") and fallback and fallback.kind == "api":
+        raise SystemExit("Disable the speech API fallback in Settings before switching to local Wyoming on the published image.")
+    if not path.exists() or os.getenv("HYBRID_SPEECH_MODE") in ("managed", "external"):
+        try:
+            primary = SttProfile.parse({"kind": "wyoming", "endpoint": os.getenv("WYOMING_STT", "")})
+        except ValueError:
+            raise SystemExit("Check the local Wyoming address before provisioning.") from None
+    elif primary.kind != "wyoming":
+        raise SystemExit("Set the primary STT to local Wyoming before provisioning.")
+
+engines = {"api": "speech API", "wyoming": "local Wyoming", "none": "off"}
+fallback_kind = fallback.kind if fallback else "none"
+print(f"Speech recognition primary: {engines[primary.kind]}. Fallback: {engines[fallback_kind]}.")
+'
+}
 case "${1:-}" in
   setup) exec python3 setup_web.py ;;
   init)
@@ -29,8 +65,8 @@ case "${1:-}" in
       exit 1
     fi
     options=(--build)
-    if grep -qx 'SCRIPT_AGENT_CPU_IMAGE=ghcr.io/dmlatrofa/assist-hybrid:v1.1.1' cpu.env; then
-      image=ghcr.io/dmlatrofa/assist-hybrid:v1.1.1
+    image=$(compose config --images script-agent)
+    if [[ "$image" == ghcr.io/dmlatrofa/assist-hybrid:v1.1.1 ]]; then
       if ! docker image inspect "$image" >/dev/null 2>&1 && ! docker pull "$image"; then
         echo 'Registry unavailable. Trying the verified GitHub release archive.'
         work=$(mktemp -d)
@@ -48,8 +84,12 @@ case "${1:-}" in
         )
         rmdir "$work"
       fi
+      if ! check_published_settings; then
+        echo 'Startup canceled. Choose Build from this checkout in setup or make the saved settings and keys compatible with v1.1.1.' >&2
+        exit 1
+      fi
     fi
-    if grep -q '^SCRIPT_AGENT_CPU_IMAGE=ghcr.io/' cpu.env; then
+    if [[ "$image" == ghcr.io/* ]]; then
       options=(--no-build --pull missing)
     fi
     compose up -d "${options[@]}" --force-recreate --wait --wait-timeout 1800

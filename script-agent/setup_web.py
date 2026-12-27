@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent
 ROLES = ("chat", "chat_fallback", "tools", "stt_primary", "stt_fallback")
 STT_HOSTS = {"openai": "https://api.openai.com/v1", "deepseek": "https://api.deepseek.com/v1"}
 IMAGE = "ghcr.io/dmlatrofa/assist-hybrid:v1.1.1"
+MIN_ADMIN_LENGTH = 32
 
 
 def settings(root):
@@ -78,11 +79,15 @@ def save(root, form):
         raise ValueError("Check the Home Assistant token.")
     if any(any(c in value for c in "\x00\r\n") or len(value) > 2048 for value in form.values()):
         raise ValueError("Invalid field length or line break.")
-    if not form.get("admin") and not (directory / "admin-token").is_file():
-        raise ValueError("Choose a dashboard password.")
-    if form.get("admin") and (len(form["admin"]) < 16 or not form["admin"].isascii()
-                              or form["admin"] != form["admin"].strip()):
-        raise ValueError("Use at least 16 ASCII characters without outer spaces for the dashboard.")
+    admin = form.get("admin", "")
+    admin_file = directory / "admin-token"
+    if not admin:
+        if not admin_file.is_file():
+            raise ValueError("Choose a dashboard password.")
+        if len(admin_file.read_text().strip()) < MIN_ADMIN_LENGTH:
+            raise ValueError(f"Replace the saved dashboard password with at least {MIN_ADMIN_LENGTH} characters.")
+    elif len(admin) < MIN_ADMIN_LENGTH or not admin.isascii() or admin != admin.strip():
+        raise ValueError(f"Use at least {MIN_ADMIN_LENGTH} ASCII characters without outer spaces for the dashboard.")
     credentials = directory / "provider-credentials.json"
     values = json.loads(credentials.read_text()) if credentials.is_file() else {}
     for name, endpoint in STT_HOSTS.items():
@@ -131,6 +136,12 @@ def save(root, form):
     mode = form.get("speech")
     if mode not in ("managed", "external", "text"):
         raise ValueError("Select a speech mode.")
+    routing = form.get("speech_routing", "keep")
+    if routing not in ("keep", "wyoming") or (routing == "wyoming" and mode == "text"):
+        raise ValueError("To switch to local Wyoming recognition, select managed or external voice services.")
+    cfg.pop("HYBRID_WYOMING_SETUP_ID", None)
+    if routing == "wyoming":
+        cfg["HYBRID_WYOMING_SETUP_ID"] = secrets.token_hex(16)
     langs = [lang for lang in ("it", "en") if form.get(lang) and mode != "text"]
     if mode != "text" and not langs:
         raise ValueError("Choose at least one language.")
@@ -190,7 +201,7 @@ form:not(:has(option[value=managed]:checked)) .managed,form:not(:has(option[valu
 <form method="post" autocomplete="off"><section><h2>1 &nbsp; Connect Home Assistant</h2>
 <p>Enter the address reachable from Docker. Leave existing passwords blank to keep them.</p>"""
     body += field("ha","Home Assistant URL",get("HASS_API"))
-    body += password("token","Long-lived access token") + password("admin","Dashboard password · 16+ characters")
+    body += password("token","Long-lived access token") + password("admin",f"Dashboard password · {MIN_ADMIN_LENGTH}+ characters")
     body += '<div class="pair">'+field("bind","Docker host private IP",get("WYOMING_BIND"))+field("bridge","Wyoming bridge port",get("WYOMING_PORT"))+'</div>'
     body += '<p>127.0.0.1 only accepts local connections. On a separate host use its trusted LAN address. Keep unauthenticated Wyoming ports private.</p></section>'
     body += '<section><h2>Assist discovery</h2>'+check("discovery","Use exposed Home Assistant devices and aliases",discover)
@@ -204,7 +215,14 @@ form:not(:has(option[value=managed]:checked)) .managed,form:not(:has(option[valu
         body += '<div class="managed">'+field("tts_"+lang,"Published Piper port",cfg.get("HYBRID_TTS_"+lang.upper(),port))+'</div>'
         body += '<div class="external">'+field("piper_"+lang,"Piper IP",cfg.get(prefix+"_IP",""))+field("port_"+lang,"Piper port",cfg.get(prefix+"_PORT","10200"))+'</div></div>'
     body += '</div><div class="external pair">'+field("stt","Wyoming STT IP",speech.hostname or "")+field("stt_port","STT port",str(speech.port or 10300))+'</div>'
-    body += '<p>Speech setup downloads Parakeet and Vosk. The managed option downloads additional voices and a multilingual Whisper model. Skipping provisioning keeps installed models.</p></section>'
+    body += ('<label>Speech recognition routing<select name="speech_routing">'
+             '<option value="keep">Keep saved recognition engine and fallback</option>'
+             '<option value="wyoming">Switch to local Wyoming recognition</option></select></label>'
+             '<p>Keeping saved settings leaves any speech APIs active. If you already use Wyoming, setup applies the selected '
+             'local address. A new voice installation uses Wyoming. Switching to Wyoming requires managed or external voice '
+             'services and disables any speech API fallback.</p>'
+             '<p>Speech setup downloads Parakeet and Vosk for Wyoming. Managed services download voices and a '
+             'multilingual Whisper model. Skipping speech installation keeps installed models.</p></section>')
     body += '<section><h2>Conversation and script tools</h2>'
     body += check("chatgpt", "Start a new installation with ChatGPT instead of Gemma", cfg.get("HYBRID_START_CHATGPT") == "true")
     body += '<p>Choose Build from this checkout. Sign in under Settings after startup. For a small host, skip speech installation and choose an STT API in Settings. Existing profiles are preserved.</p></section>'
@@ -265,7 +283,10 @@ def serve():
             except OSError:
                 return self.respond(500, "Could not save local files. Check directory permissions.")
             self.server.saved = True
-            self.respond(200, "<h1>Configuration saved</h1><p>Run <code>./hybrid up</code> in the checkout, then open My home in the dashboard.</p>")
+            speech = ("Setup requested local Wyoming recognition without a speech API fallback."
+                      if raw.get("speech_routing") == ["wyoming"] else "Any saved speech APIs remain active.")
+            self.respond(200, "<h1>Configuration saved</h1>" + f"<p>{speech}</p>"
+                         "<p>Run <code>./hybrid up</code> in the checkout, then check speech routing in dashboard Settings.</p>")
     with HTTPServer(("127.0.0.1", 15025), Handler) as server:
         server.timeout = 2
         server.saved = False

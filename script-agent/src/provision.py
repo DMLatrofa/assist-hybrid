@@ -1,5 +1,6 @@
 """Install verified English and Italian speech assets at first boot. Never access a home recording."""
 import asyncio
+from dataclasses import replace
 import fcntl
 import hashlib
 import json
@@ -15,8 +16,10 @@ import urllib.request
 from zipfile import ZipFile
 
 import numpy as np
+from home_profile import write_json
 from italian_stt import MODEL_FILES, PROMPTS, _build_decoder, model_dir, verify_model
 from providers import ProviderConfig, _is_lan, initial_providers
+from stt import SttProfile
 import vosk_worker
 
 PARAKEET = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
@@ -171,29 +174,54 @@ def requested_languages():
             if os.environ.get(flag) == "true"]
 
 
+def log_speech_routes(speech):
+    def engine(profile):
+        if not profile or profile.kind == "none":
+            return "off"
+        if profile.kind == "wyoming":
+            return "local Wyoming"
+        return "DeepSeek speech API" if profile.protocol == "deepseek" else "OpenAI-compatible speech API"
+
+    print(f"Speech recognition primary: {engine(speech.primary)}. Fallback: {engine(speech.fallback)}.", flush=True)
+
+
 def install(data, languages=None):
-    cfg = data / "providers.json"
-    if cfg.exists() and ProviderConfig.load(cfg).stt.primary.kind == "api":
-        return
-    import sherpa_onnx  # noqa: F401
-    if platform.machine() != "x86_64":
-        raise RuntimeError("The bundled Vosk installer requires Linux x86-64")
-    initial = initial_providers()
-    initial["stt"] = {"primary": {"kind": "wyoming", "endpoint": os.getenv("WYOMING_STT", "")}}
+    cfg = Path(os.getenv("SCRIPT_AGENT_PROVIDER_CONFIG", str(data / "providers.json")))
     existing = cfg.exists()
-    raw = json.loads(cfg.read_text()) if existing else initial
+    stored = ProviderConfig.load(cfg) if existing else ProviderConfig.parse(initial_providers())
     managed = os.getenv("HYBRID_SPEECH_MODE") in ("managed", "external")
-    if existing and managed and raw.get("mode") != "api":
-        primary = raw.setdefault("stt", {}).get("primary") or {}
-        if primary.get("kind", "none") in ("none", "wyoming"):
-            raw["stt"]["primary"] = dict(primary, **initial["stt"]["primary"])
-    profile = ProviderConfig.parse(raw)
-    if profile.stt.primary.kind != "wyoming":
-        raise ValueError("Set the primary STT to a local Wyoming server before provisioning")
+    request = os.getenv("HYBRID_WYOMING_SETUP_ID", "") if managed else ""
+    applied = data / ".wyoming-setup.json"
+    switching = bool(request) and (not applied.exists() or applied.read_text() != json.dumps(request))
     if languages is None:
         languages = requested_languages()
     if not languages:
+        if switching:
+            raise ValueError("Enable at least one speech language to switch to local Wyoming")
+        log_speech_routes(stored.stt)
         return
+
+    speech = stored.stt
+    if not switching and (speech.primary.kind == "api" or (managed and stored.mode == "api")):
+        log_speech_routes(speech)
+        print("Keeping saved speech settings. Select local Wyoming in setup or change speech routing in Settings.", flush=True)
+        return
+
+    profile = stored
+    if switching or not existing or managed:
+        primary = SttProfile.parse({"kind": "wyoming", "endpoint": os.getenv("WYOMING_STT", ""),
+                                    "timeout": speech.primary.timeout})
+        fallback = speech.fallback
+        if switching and fallback and fallback.kind == "api":
+            fallback = None
+        profile = replace(stored, mode="hybrid" if stored.mode == "api" else stored.mode,
+                          stt=replace(speech, primary=primary, fallback=fallback))
+    if profile.stt.primary.kind != "wyoming":
+        raise ValueError("Set the primary STT to a local Wyoming server before provisioning")
+
+    import sherpa_onnx  # noqa: F401
+    if platform.machine() != "x86_64":
+        raise RuntimeError("The bundled Vosk installer requires Linux x86-64")
     root = model_dir(data)
     if root.is_symlink():
         raise ValueError("Unexpected Parakeet symlink")
@@ -223,8 +251,11 @@ def install(data, languages=None):
                 vosk(Path(tmp), stage, lang)
                 stage.rename(dest)
         flag.touch(exist_ok=True)
-    if not existing or managed:
+    if not existing or profile != stored:
         profile.save(cfg)
+    if switching:
+        write_json(applied, request)
+    log_speech_routes(profile.stt)
 
 
 if __name__ == "__main__":
