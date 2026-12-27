@@ -81,7 +81,7 @@ The [Home Assistant bridge](home-assistant/custom_components/script_agent_bridge
 
 ## Checks
 
-GitHub Actions builds the CPU image and runs the Python suite. It exercises HTTP and Wyoming against a simulated home, restarts the container, checks persistence and restores settings into a fresh volume. To repeat the demo checks locally after building the demo image, run `./check-compose`. This creates and removes its own temporary Compose project.
+GitHub Actions builds the CPU image with and without Parakeet and runs the Python suite in both images. It exercises HTTP and Wyoming against a simulated home, restarts the container, checks persistence and restores settings into a fresh volume. To repeat the demo checks locally after building the demo image, run `./check-compose`. This creates and removes its own temporary Compose project.
 
 ## License and credits
 

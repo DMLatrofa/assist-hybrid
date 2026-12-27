@@ -49,3 +49,7 @@ for language, phrase in [('en', 'turn on the kitchen light'), ('it', 'accendi la
 install(data)
 print('Cold install and model reuse OK')
 PY
+# Exercise the real isolated Vosk worker now that the disposable volume has models.
+compose run --no-deps --pull never --rm -T -v "$PWD:/repo:ro" -w /repo/script-agent \
+  -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=src -e VOSK_TEST_DIR=/data/vosk-it \
+  script-agent /usr/src/.venv/bin/python -m unittest discover -s tests -p test_vosk_shadow.py

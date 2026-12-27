@@ -5,6 +5,9 @@ export COMPOSE_PROJECT_NAME="hybrid-standalone-check-$$"
 export DEMO_WEB_PORT=15036 DEMO_VOICE_PORT=10536
 export SCRIPT_AGENT_WEB_PORT=$DEMO_WEB_PORT SCRIPT_AGENT_WYOMING_PORT=$DEMO_VOICE_PORT
 export SCRIPT_AGENT_ALLOW_MODEL_DOWNLOAD=false
+export HYBRID_START_CHATGPT=${CHECK_CHATGPT_START:-false}
+export HYBRID_DISCOVERY=$HYBRID_START_CHATGPT
+export HYBRID_SPEECH_MODE=text
 : "${SCRIPT_AGENT_CPU_IMAGE:?Build the CPU image first}"
 here=$PWD
 work=$(mktemp -d)
@@ -25,9 +28,11 @@ trap finish EXIT
 printf 'fixture-only\n' | ./hybrid init
 sed -i 's|http://192.0.2.10:8123/api|http://fixture:18123/api|' script-agent/cpu.env
 compose run --rm --no-deps -T script-agent /usr/src/.venv/bin/python - <<'PY'
+import os
 from demo import seed
 from pathlib import Path
-seed(Path('/data'), 'fixture')
+if os.getenv("HYBRID_START_CHATGPT") != "true":
+    seed(Path('/data'), 'fixture')
 PY
 docker run -d --rm --name "$fixture" --network "${COMPOSE_PROJECT_NAME}_default" \
     --network-alias fixture "$SCRIPT_AGENT_CPU_IMAGE" /usr/src/.venv/bin/python -c \
@@ -43,6 +48,11 @@ archive=(script-agent/backups/*.zip)
 (
   export COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-restore"
   ./hybrid restore "$(basename "${archive[0]}")"
-  compose run --rm --no-deps -T script-agent test -s /data/overrides.yaml
+  if [[ "$HYBRID_START_CHATGPT" == true ]]; then
+    compose run --rm --no-deps -T script-agent /usr/src/.venv/bin/python -c \
+      'from pathlib import Path; from providers import ProviderConfig; assert ProviderConfig.load(Path("/data/providers.json")).tools.kind == "chatgpt"'
+  else
+    compose run --rm --no-deps -T script-agent test -s /data/overrides.yaml
+  fi
 )
 start_and_check

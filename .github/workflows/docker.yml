@@ -24,14 +24,29 @@ jobs:
             SCRIPT_AGENT_GID=1001
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Check CPU runtime
+      - name: Build without the optional Parakeet runtime
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: script-agent
+          target: standalone
+          load: true
+          tags: assist-hybrid:ci-minimal
+          build-args: |
+            GGML_NATIVE=OFF
+            SCRIPT_AGENT_WITH_PARAKEET=false
+            SCRIPT_AGENT_UID=1001
+            SCRIPT_AGENT_GID=1001
+          cache-from: type=gha
+      - name: Check both CPU runtimes and run the offline suite
         run: |
-          docker run --rm --network none assist-hybrid:ci /usr/src/.venv/bin/python -c 'import app, llama_cpp, sherpa_onnx, vosk_worker'
-      - name: Run unit tests
-        run: |
-          docker run --rm --network none --user 1001:1001 -v "$PWD:/repo:ro" -w /repo/script-agent \
-            -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=src assist-hybrid:ci \
-            /usr/src/.venv/bin/python -m unittest discover -s tests
+          docker run --rm --network none assist-hybrid:ci /usr/src/.venv/bin/python -c 'import app, llama_cpp, sherpa_onnx, vosk_worker, jwt, cryptography'
+          docker run --rm --network none assist-hybrid:ci-minimal /usr/src/.venv/bin/python -c 'from importlib.util import find_spec; import app, llama_cpp, jwt, cryptography; assert find_spec("sherpa_onnx") is None'
+          for image in assist-hybrid:ci assist-hybrid:ci-minimal; do
+            docker run --rm --network none "$image" /usr/src/.venv/bin/python -m pip check
+            docker run --rm --network none --user 1001:1001 -v "$PWD:/repo:ro" -w /repo/script-agent \
+              -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=src "$image" \
+              /usr/src/.venv/bin/python -m unittest discover -s tests
+          done
       - name: Start, test, restart and restore a disposable service
         env:
           SCRIPT_AGENT_CPU_IMAGE: assist-hybrid:ci
@@ -39,6 +54,11 @@ jobs:
       - name: Check standalone entrypoint and deployment CLI with a simulated home
         env:
           SCRIPT_AGENT_CPU_IMAGE: assist-hybrid:ci
+        run: ./check-standalone
+      - name: Check first start and restore without local speech models or account access
+        env:
+          SCRIPT_AGENT_CPU_IMAGE: assist-hybrid:ci-minimal
+          CHECK_CHATGPT_START: 'true'
         run: ./check-standalone
       - name: Validate optional speech services
         run: |

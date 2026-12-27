@@ -18,14 +18,24 @@ Each row is an example. Pick the providers independently. The [ChatGPT plan inte
 3. Open the dashboard using `http://127.0.0.1:15026/settings`. For a remote Docker host, first run `ssh -N -L 15026:127.0.0.1:15026 user@docker-host` on your computer. Adjust the ports if needed. The OAuth return address must use the numeric loopback address in the browser. Keep the dashboard private.
 4. Choose **Continue with ChatGPT** and authorize plan usage. The installation uses one account registration. Anyone using the enabled profiles can consume that account's quota. Review [usage and credit limits](https://chatgpt.com/settings/usage). **Refresh models** fetches choices for that account. Automatic uses the first visible model in the saved list. Pick a specific model for predictable routing.
 5. Under **Provider profiles**, choose **Hybrid** or **API only**. Select **ChatGPT plan** independently for **Conversation** and **Script tool calling**. API-only mode requires remote providers for both roles. A separate conversation fallback is optional. Configure one only if you want to send requests to it when the first provider fails.
-6. For **Primary speech recognition** choose **DeepSeek ASR** or **OpenAI GPT-Transcribe**. You can select the other preset under **Speech after clarification**, or choose **none**. Save profiles. Check the key indicator for each API. **Test saved connection** sends synthetic silence or a short text request and may incur charges. It cannot verify recognition quality.
+6. For **Primary speech recognition** choose **DeepSeek ASR** or **OpenAI GPT-Transcribe**. You can select the other preset under **Speech after clarification**, or choose **none**. Save profiles. Check the key indicator for each API. **Test saved connection** sends synthetic silence, a short chat request or a single synthetic tool request. The tool check requires the expected empty-argument call and never executes it. These tests can incur charges and do not measure recognition quality.
 7. Run `./hybrid up` to apply the saved profiles. Recreating the service clears chats and recordings in memory. Configure the [Home Assistant bridge](DEPLOYMENT.md) as the pipeline's STT and conversation agent. Start with a read-only question.
 
 ## Existing installations
 
 Back up settings before updating. Select the local build in setup and keep the existing speech installation for local recognition. In Settings, change only the roles you want to move. A mixed installation needs **Hybrid** mode. To avoid running the separate Whisper and Piper containers when switching to API speech, stop those services and choose **Skip speech installation** in setup. Confirm that your pipeline has another TTS provider first.
 
+To return to local speech, select managed or external voice services, enable a language and choose **Switch to local Wyoming recognition**. This one-time request removes any speech API fallback and changes API-only mode to Hybrid. It preserves chat and tool choices. **Keep saved recognition engine and fallback** leaves API speech enabled if configured. Check both speech roles in Settings after startup.
+
+Before returning to the v1.1.1 image, switch away from ChatGPT profiles and remove dedicated speech keys from the mounted credentials file. The launcher checks compatibility in a separate container before replacing the service. If it stops, keep **Build from this checkout** while adjusting the configuration.
+
 **My home** keeps direct device commands and validation local. The script tool provider proposes calls for script routing. Home Assistant continues to execute validated actions. ChatGPT receives the text, relevant history, instructions and tool definitions for requests routed to it. Alias configuration can include catalog search results. The optional DeepSeek home summaries setting remains specific to DeepSeek.
+
+## Clarification and recovery
+
+In automatic and manual **My home** profiles, the second recognizer can review a single light or heating on/off request after a failed room clarification. For example, “Turn off the light” followed by “Office” works locally when the primary recognizer captures the room correctly. If it hears “Ofice”, both recordings may be transcribed again. This requires the same conversation, input device, language, catalog revision and execution mode within 60 seconds. A partial name only restricts the allowed target. An exact, compatible name is required before dispatch. Multiple actions, value changes, cancellations and incompatible rooms stay out of this retry path. Script routing has separate checks for commands and values.
+
+If consent is reduced, select **Enable ChatGPT plan usage** to authorize again. A revoked or expired session requires a fresh sign-in. A plan usage limit pauses plan requests until you review **Manage usage** and choose **Resume plan usage**. A refusal ends that request without sharing the conversation with another provider. Signing out discards late results, including tool calls. Requests already sent may have reached the service.
 
 ## Data and credentials
 
