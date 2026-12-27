@@ -1,4 +1,4 @@
-"""An Italian ASR disagreement must never be treated as a confirmed command."""
+"""Exercise clarification before asking a second engine to transcribe audio."""
 import unittest
 from datetime import datetime
 from unittest.mock import AsyncMock, Mock
@@ -10,8 +10,10 @@ from test_conversation import fixture
 from test_phase7_planning import InlineExecutor
 
 
-def disagree(first="accendi studo", second="accendi stud"):
-    return decode_views(["Ciao, assistente. " + first, "Ti parlo in italiano. " + second])
+def disagree(first="accendi studo", second="accendi stud", language="it"):
+    greetings = ("Hello, assistant. ", "I speak English. ") if language == "en" else (
+        "Ciao, assistente. ", "Ti parlo in italiano. ")
+    return decode_views([greetings[0] + first, greetings[1] + second], language=language)
 
 
 class AskFirstTests(unittest.IsolatedAsyncioTestCase):
@@ -21,6 +23,7 @@ class AskFirstTests(unittest.IsolatedAsyncioTestCase):
         self.state.llama_executor = InlineExecutor()
         self.provider = AsyncMock(side_effect=["accendi", "studio"])
         self.engine = Mock(try_decode=AsyncMock())
+        self.engine.languages = ("it", "en")
         self.runtime = SttRuntime(
             SttConfig(SttProfile(kind="wyoming"), SttProfile(kind="api", protocol="deepseek")),
             provider=self.provider, accelerator=self.engine)
@@ -29,14 +32,14 @@ class AskFirstTests(unittest.IsolatedAsyncioTestCase):
         self.first = b"AB" * 8000
         self.second = b"CD" * 8000
 
-    async def say(self, value, turn="a", session="one", preview=False):
+    async def say(self, value, turn="a", session="one", preview=False, language="it"):
         self.engine.try_decode.return_value = value
         voice = self.first if turn == "a" else self.second
-        text = await self.runtime.primary(turn, turn, voice, AudioFormat(), "it", session,
+        text = await self.runtime.primary(turn, turn, voice, AudioFormat(), language, session,
                                           revision=self.state.configuration_revision)
         if isinstance(value, Disagreement):
             self.assertEqual(text, "[Audio poco chiaro]")
-        return await self.agent.handle(session, text, "it", turn_id=turn,
+        return await self.agent.handle(session, text, language, turn_id=turn,
                                        audio_token=turn, dry_run=preview)
 
     def _studio_agent(self):
@@ -197,6 +200,108 @@ class AskFirstTests(unittest.IsolatedAsyncioTestCase):
         await self.agent.handle("one", "[Audio poco chiaro]", "it", turn_id="b", audio_token="b")
         self.assertEqual(self.provider.await_count, 2)
         self.state.hass.call_service.assert_awaited_once()
+
+    def _two_room_recognizer(self):
+        tool = self.state.tools["light"]
+        tool.name_map["target"]["Cucina"] = ["light.cucina"]
+        tool.capability_domains = {"light"}
+        allowed = {"accendi studio": "Studio", "accendi cucina": "Cucina",
+                   "turn on the studio light": "Studio", "turn on cucina": "Cucina"}
+        self.state.recognizer.get_tool_calls = Mock(side_effect=lambda text, language: (
+            [("light", {"target": allowed[text]})] if text in allowed else [], ""))
+
+    async def test_remote_transcript_cannot_replace_the_room_suggested_by_local_prefixes(self):
+        self._two_room_recognizer()
+        for language, verb in (("it", "accendi"), ("en", "turn on")):
+            with self.subTest(language=language):
+                if language == "en":
+                    self.runtime.config = SttConfig(SttProfile(kind="wyoming"), SttProfile(
+                        kind="api", endpoint="https://api.openai.com/v1", model="gpt-transcribe"))
+                self.provider.reset_mock(side_effect=True)
+                self.provider.side_effect = [verb, "cucina"]
+                readings = disagree(f"{verb} studo", f"{verb} stud", language)
+                first = await self.say(readings, session=language, preview=True, language=language)
+                self.assertEqual(first.kind, "clarify")
+                self.provider.assert_not_awaited()
+                plan = await self.say(readings, "b", language, preview=True, language=language)
+                self.assertEqual(self.provider.await_count, 2)
+                self.assertEqual(plan.issues, ["clarification-conflict"])
+                self.assertIn("confirm the room" if language == "en" else "confermare la stanza", plan.text)
+                self.assertFalse(plan.calls or plan.targets)
+                self.state.recognizer.get_tool_calls.assert_not_called()
+                self.assertEqual(self.runtime.vault.size, 0)
+        self.state.hass.call_service.assert_not_awaited()
+
+    async def test_conflicting_prefixes_block_release_of_either_recording(self):
+        self._two_room_recognizer()
+        self.provider.side_effect = lambda profile, recording, fmt, language: (
+            "accendi" if recording == self.first else "studio")
+        for i, (initial, reply) in enumerate((
+            (disagree(), disagree("accendi cucin", "accendi cucino")),
+            (disagree(), disagree("accendi stud", "accendi cucin")),
+            (disagree("accendi stud", "accendi cucin"), disagree()),
+            (disagree(), "accendi cucina"),
+        )):
+            with self.subTest(case=i):
+                session = f"conflict{i}"
+                first = await self.say(initial, session=session, preview=True)
+                self.assertFalse(first.calls)
+                if i == 2:
+                    self.assertEqual(self.runtime.vault.size, 0)
+                    self.assertIn("confermare la stanza", first.text)
+                plan = await self.say(reply, "b", session, preview=True)
+                self.assertFalse(plan.calls or plan.targets)
+                if i != 2:
+                    self.assertIn("confermare la stanza", plan.text)
+                self.assertEqual(self.runtime.vault.size, 0)
+        self.provider.assert_not_awaited()
+        self.state.recognizer.get_tool_calls.assert_not_called()
+        self.state.hass.call_service.assert_not_awaited()
+
+    async def test_truncated_compound_room_does_not_authorize_its_shorter_neighbor(self):
+        self._two_room_recognizer()
+        self.state.tools["light"].name_map["target"]["Studio Hobby"] = ["light.hobby"]
+        readings = disagree("accendi studio hobbi", "accendi studio hobb")
+        first = await self.say(readings, preview=True)
+        self.assertEqual(first.kind, "clarify")
+        self.assertEqual(self.runtime.vault.size, len(self.first))
+        plan = await self.say("accendi studio", "b", preview=True)
+        self.assertEqual(plan.issues, ["clarification-conflict"])
+        self.assertIn("confermare la stanza", plan.text)
+        self.assertFalse(plan.calls or plan.targets)
+        self.provider.assert_not_awaited()
+        self.state.recognizer.get_tool_calls.assert_not_called()
+
+    async def test_english_truncated_command_retries_in_english_and_keeps_the_room(self):
+        self._two_room_recognizer()
+        first = await self.say(disagree("turn on studio", "turn on stud", "en"), language="en", preview=True)
+        self.assertIn("repeat the full command", first.text)
+        self.assertFalse(first.calls)
+        self.provider.assert_not_awaited()
+        self.provider.side_effect = ["turn on", "switch on the studio light"]
+        plan = await self.say(disagree("switch on the studo light", "switch on the stud light", "en"),
+                              "b", language="en", preview=True)
+        self.assertEqual(plan.kind, "action", plan.issues)
+        self.assertEqual(plan.targets, ("light.studio",))
+        self.assertEqual([x.args[1] for x in self.provider.await_args_list], [self.first, self.second])
+        self.assertEqual({x.args[3] for x in self.provider.await_args_list}, {"en"})
+        self.state.hass.call_service.assert_not_awaited()
+
+    async def test_a_matching_prefix_without_an_exact_fallback_target_cannot_act(self):
+        self._two_room_recognizer()
+        for language, verb in (("it", "accendi"), ("en", "turn on")):
+            with self.subTest(language=language):
+                self.provider.reset_mock(side_effect=True)
+                self.provider.side_effect = [verb, "stud"]
+                readings = disagree(f"{verb} studo", f"{verb} stud", language)
+                await self.say(readings, session=language, language=language)
+                plan = await self.say(readings, "b", language, language=language)
+                self.assertEqual(plan.issues, ["stt-fallback-unresolved"])
+                self.assertIn("room name" if language == "en" else "stanza", plan.text)
+                self.assertFalse(plan.calls or plan.targets)
+                self.assertEqual(self.provider.await_count, 2)
+        self.state.recognizer.get_tool_calls.assert_not_called()
+        self.state.hass.call_service.assert_not_awaited()
 
     async def test_an_existing_clarification_counts_even_if_next_audio_is_uncertain(self):
         self.assertEqual((await self.say("accendi")).kind, "clarify")

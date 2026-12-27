@@ -118,8 +118,10 @@ class ScriptAgentEventHandler(AsyncEventHandler):
                     valid_ref(context.get("turn_id")) and valid_ref(context.get("audio_token"))):
                 await self.write_event(Error(text="STT adapter required", code="stt-error").event())
                 return False
+            self._speech_runtime = runtime
             self._speech_revision = None
-            if getattr(runtime, "accelerator", None):
+            if (getattr(runtime, "accelerator", None)
+                    or runtime.config.fallback and hasattr(self.state, "configuration_lock")):
                 lock = self.state.configuration_lock
                 if lock.acquire(blocking=False):
                     try:
@@ -163,8 +165,10 @@ class ScriptAgentEventHandler(AsyncEventHandler):
                 audio = bytes(self._audio)
                 self._audio.clear()
                 try:
-                    if not fmt:
-                        raise ValueError()
+                    if (not fmt or runtime is not self._speech_runtime or
+                            self._speech_revision is not None and
+                            self._speech_revision != self.state.configuration_revision):
+                        raise ValueError("Speech configuration changed")
                     if self._trial and runtime.config.primary.kind != "wyoming":
                         raise ValueError("Voice trial requires local STT")
                     result = await runtime.primary(context["turn_id"], context["audio_token"],

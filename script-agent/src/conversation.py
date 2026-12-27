@@ -45,10 +45,10 @@ from tool_mapping import HomeGeometry, MappedCall
 from stt import SttError, SttUnavailable, speech_language
 from action_validation import (DirectLight, TemperatureCommand, _domains, _group_leaves, catalog_aliases, direct_light_request,
                                clarification_base, clarification_slots, compatible_correction,
-                               corrected_command, has_climate_qualifier, has_target_qualifier,
+                               corrected_command, correction_target_conflict, has_climate_qualifier, has_target_qualifier,
                                preserves_reading, qualified_clarification_target, repair_clarification_base,
-                               resolve_mentions, starts_with_value, temperature_command,
-                               temperature_revision, uncertain_command, uses_individual_light_routes,
+                               resolve_mentions, starts_with_value, temperature_command, temperature_revision,
+                               truncated_target_ids, uncertain_command, uses_individual_light_routes,
                                validate_proposals, words)
 
 
@@ -92,6 +92,7 @@ class Session:
     require_full_command: bool = False
     listing: Optional[inventory.Listing] = None
     profile_prompt: Optional[tuple] = None
+    profile_audio: Optional[tuple] = None
     profile_heat_question: Optional[tuple] = None
     temperature: Optional[TemperatureContext] = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -115,6 +116,7 @@ class Session:
         self.pending = None
         self.pending_snapshot = None
         self.pending_audio = None
+        self.profile_audio = None
         self.pending_repeat = False
         self.pending_light = False
         self.pending_rooms = None
@@ -215,7 +217,7 @@ _NEW_REQUEST = re.compile(r"\b(?:accendi|spegni|metti|mettiamo|imposta|porta|reg
                           r"perché|che|dimmi|ciao|grazie|parliamo|raccontami|voglio|vorrei|invece|hello|hi|thanks|talk|turn|set|what|how)\b", re.I)
 _ALIAS_COMMAND = re.compile(
     r"^(?:accendi|spegni|metti|imposta|porta|regola|apri|chiudi|avvia|ferma|alza|abbassa|"
-    r"attiva|disattiva|blocca|sblocca|turn (?:on|off)|open|close|start|stop|set)\s+\S",
+    r"attiva|disattiva|blocca|sblocca|(?:turn|switch) (?:on|off)|open|close|start|stop|set)\s+\S",
     re.I,
 )
 
@@ -329,19 +331,9 @@ def _repeat_intent(state, readings, language):
         return None
     base = clarification_base(first)
     if (not base or not _restates_action(first, second)
-            or not compatible_correction(state, first, second)):
+            or not compatible_correction(state, first, second, guard_prefix=True)):
         return None
     return base
-
-
-def _truncated_target(state, text):
-    """Recognize a catalog prefix in an otherwise short, disputed restatement."""
-    tokens = words(text)
-    if len(tokens) != 2 or len(tokens[1]) < 4 or not clarification_base(tokens[0]):
-        return False
-    target = tokens[1]
-    return any(len(name) == 1 and name[0].startswith(target[:4])
-               and abs(len(name[0]) - len(target)) <= 2 for name in catalog_aliases(state))
 
 
 def _audio_anchor(state, text, language, *, disputed=False):
@@ -349,7 +341,7 @@ def _audio_anchor(state, text, language, *, disputed=False):
     if not base or not _safe_reading(state, text, language):
         return False
     return (clarification_slots(state, text) is not None
-            or (disputed and _truncated_target(state, text))
+            or (disputed and bool(truncated_target_ids(state, text)))
             or bool(_ALIAS_COMMAND.match(text.strip()) and (
                 " " in base or has_target_qualifier(text) or resolve_mentions(state, text)[0])))
 
@@ -358,16 +350,21 @@ def _related_audio(state, session, previous, current, text, language, rooms=None
     """Require a compatible device answer or a restatement grounded in the local catalog."""
     if not session.pending or session.suggestion or session.fallback_used:
         return False
+    if previous and previous.language and previous.language != speech_language(language):
+        return False
     disagreement = previous.disagreement if previous else None
     initial = disagreement.readings if disagreement else (session.pending,)
     if not all(_audio_anchor(state, reading, language, disputed=bool(disagreement)) for reading in initial):
         return False
     disputed = bool(current and current.disagreement)
     answers = current.disagreement.readings if disputed else (text,)
+    if correction_target_conflict(state, (*initial, *answers)):
+        return False
     rooms = rooms or session.pending_rooms
     for answer in answers:
         if (not _safe_reading(state, answer, language)
-                or not all(compatible_correction(state, first, answer) for first in initial)):
+                or not all(compatible_correction(state, first, answer, guard_prefix=True)
+                           for first in initial)):
             return False
         if _clarification_answer(answer, state) or (rooms and rooms.repeats_name(answer)):
             continue
@@ -376,17 +373,42 @@ def _related_audio(state, session, previous, current, text, language, rooms=None
         slots = clarification_slots(state, answer)
         if slots and (any(slots) or has_target_qualifier(answer)):
             continue
-        if not (disputed and _truncated_target(state, answer)):
+        if not (disputed and truncated_target_ids(state, answer)):
             return False
     return True
 
 
-def _clarification_conflict(stt=None) -> Plan:
-    return Plan("reply", "Ho capito indicazioni diverse. Puoi confermare il comando completo?",
-                issues=["clarification-conflict"], stt=stt or {})
+def _target_confirmation(language):
+    if speech_language(language) == "en":
+        return "I heard different names. Can you confirm the room or device by repeating the full command?"
+    return "Ho sentito nomi diversi. Puoi confermare la stanza o il dispositivo ripetendo il comando completo?"
 
 
-def _temperature_question(state: Any, text: str) -> Optional[Plan]:
+async def _transcribe_pair(runtime, conversation_id, turns, language):
+    provider = runtime.config.fallback
+    try:
+        corrected, timings = await runtime.correct(conversation_id, turns, language)
+    except SttUnavailable:
+        if not (runtime.accelerator and provider.clarify_disagreement
+                and runtime.config.primary.kind == "wyoming"):
+            raise
+        # One local recovery on outage. Never retry a rejected interpretation.
+        provider = runtime.config.primary
+        corrected, timings = await runtime.correct(conversation_id, turns, language, local=True)
+    return {"corrected": corrected, "provider": provider.kind, "latency_ms": timings}
+
+
+def _clarification_conflict(stt=None, *, language=None, target=False) -> Plan:
+    if target:
+        text = _target_confirmation(language)
+    elif speech_language(language) == "en":
+        text = "I heard conflicting instructions. Can you confirm the full command?"
+    else:
+        text = "Ho capito indicazioni diverse. Puoi confermare il comando completo?"
+    return Plan("reply", text, issues=["clarification-conflict"], stt=stt or {})
+
+
+def _temperature_question(state: Any, text: str, language=None) -> Optional[Plan]:
     lower = text.casefold()
     if not any(unit in lower for unit in ("gradi", "degree", "°", "℃")):
         return None
@@ -394,21 +416,31 @@ def _temperature_question(state: Any, text: str) -> Optional[Plan]:
     if slots:
         mentions, units = slots
         if not mentions and "degrees" in units:
-            degrees = str(units["degrees"][0]).removesuffix(".0").replace(".", ",")
-            return Plan("clarify", f"In quale stanza vuoi impostare {degrees} gradi?",
+            degrees = str(units["degrees"][0]).removesuffix(".0")
+            question = (f"Which room should I set to {degrees} degrees?" if speech_language(language) == "en"
+                        else f"In quale stanza vuoi impostare {degrees.replace('.', ',')} gradi?")
+            return Plan("clarify", question,
                         issues=["missing-target"], pending_text=(
                             text if has_target_qualifier(text) else clarification_base(text)))
     return None
 
 
 def _speech_question(state, session, readings, language, snapshot, scope, turn_id, was_pending,
-                     suggestion=None):
+                     suggestion=None, target_conflict=False):
     """Ask once, and never construct a device command from the two alternatives."""
     session.abandon_pending()
+    english = speech_language(language) == "en"
     if any(_CANCEL.fullmatch(t.strip()) or is_cancel(t, language) for t in readings):
-        return Plan("cancelled", "Va bene, annullato.")
+        return Plan("cancelled", "Okay, cancelled." if english else "Va bene, annullato.")
+    if target_conflict:
+        session.pending_repeat = not was_pending
+        question = _target_confirmation(language)
+        session.record("", question, "ignored")
+        return Plan("reply" if was_pending else "clarify", question,
+                    issues=["stt-disagreement"], source="parakeet")
     if was_pending:
-        return Plan("reply", "Non ho capito la risposta. Ripeti il comando per intero.",
+        return Plan("reply", "I missed your answer. Please repeat the full command." if english else
+                    "Non ho capito la risposta. Ripeti il comando per intero.",
                     issues=["stt-disagreement"])
     if suggestion:
         # Keep the alternatives out of the parser and the conversation history.
@@ -423,7 +455,8 @@ def _speech_question(state, session, readings, language, snapshot, scope, turn_i
                     issues=["stt-disagreement"], suggestion=suggestion)
     intent = _repeat_intent(state, readings, language)
     session.pending_repeat = True
-    plan = Plan("clarify", "Non ho capito bene. Puoi ripetere per intero?",
+    plan = Plan("clarify", "I didn't catch that. Can you repeat the full command?" if english else
+                "Non ho capito bene. Puoi ripetere per intero?",
                 issues=["stt-disagreement"], source="parakeet")
     if intent:
         session.pending = intent
@@ -432,14 +465,14 @@ def _speech_question(state, session, readings, language, snapshot, scope, turn_i
         session.last_scope = scope
         # Equivalent quantities (e.g. 22 / ventidue) with no spoken room
         # can use the normal local clarification without a full repetition.
-        questions = [_temperature_question(state, t) for t in readings]
+        questions = [_temperature_question(state, t, language) for t in readings]
         if (all(q and q.pending_text for q in questions)
                 and questions[0].text == questions[1].text
                 and not any(has_target_qualifier(t) for t in readings)):
             plan = questions[0]
             session.pending_repeat = False
             session.require_full_command = False
-        else:
+        elif not english:
             plan.text = "Non ho capito bene. Puoi ripetere il comando completo?"
     session.record("", plan.text, "ignored")
     return plan
@@ -900,7 +933,7 @@ class ConversationCoordinator:
                              else "Please specify the device and action.")
                 return plan
         if _CANCEL.fullmatch(text) or is_cancel(text, language):
-            return Plan("cancelled", "Va bene, annullato.")
+            return Plan("cancelled", "Okay, cancelled." if english else "Va bene, annullato.")
         if not session.pending and batch.YES.fullmatch(text):
             return Plan("reply", "Non ci sono comandi da confermare.", source="batch")
         recap = last_command_reply(text, session.history)
@@ -929,11 +962,13 @@ class ConversationCoordinator:
             return Plan("clarify", "Puoi ripetere il comando indicando una sola luce e un colore?",
                         issues=["unclear-color"])
         if session.require_full_command and not session.pending and _short_answer(text):
-            return Plan("reply", "Puoi ripetere il comando completo?",
+            return Plan("reply", "Can you repeat the full command?" if english else
+                        "Puoi ripetere il comando completo?",
                         issues=["no-pending-command"])
         if (not session.pending and safe_alias(text.rstrip(".!"))
                 and tuple(words(text)) in catalog_aliases(self.state)):
-            return Plan("reply", "Puoi indicare il comando completo?", issues=["no-pending-command"])
+            return Plan("reply", "Can you say the full command?" if english else
+                        "Puoi indicare il comando completo?", issues=["no-pending-command"])
         if session.pending and not self._current(session.pending_snapshot):
             return Plan("reply", "La configurazione è cambiata. Puoi ripetere il comando completo?",
                         issues=["configuration-changed"])
@@ -975,7 +1010,7 @@ class ConversationCoordinator:
                 return Plan("clarify", "A quale dispositivo ti riferisci?", issues=["missing-reference"],
                             pending_text=clarification_base(text) if not references and is_light_reference(text) else None)
             effective = text + " (" + labels[0] + ")"
-        question = _temperature_question(self.state, effective)
+        question = _temperature_question(self.state, effective, language)
         if question:
             return question
         # Include bounded history for the model. The current utterance remains
@@ -1401,18 +1436,21 @@ class ConversationCoordinator:
         profile = self.state.home_profile
         if lang not in ("it", "en") or not profile["active"] or not self._current(snapshot):
             return Plan("error", "Configuration changed.", source="profile")
+        # Stateless plan() calls must not consume a live or voice-preview prompt.
+        interactive = not dry_run or flight is not None
         prompt = session.profile_prompt
-        if not dry_run:
+        if interactive:
             session.profile_prompt = None
-        if not dry_run and prompt and prompt[0] == snapshot and prompt[1] == lang and self.store.clock() < prompt[2]:
+        if (interactive and prompt and prompt[0] == (snapshot, dry_run)
+                and prompt[1] == lang and self.store.clock() < prompt[2]):
             # Only a complete, configured name can answer a missing-room question.
             room = profile_commands.noun(profile_commands.clean(text))
             if any(row["role"] == prompt[3] and room in row["names"] for row in profile["items"]):
                 text = prompt[4] + " " + room
         missing = profile_commands.missing_room(text, lang)
         if missing:
-            if not dry_run:
-                session.profile_prompt = (snapshot, lang, self.store.clock() + 60, *missing)
+            if interactive:
+                session.profile_prompt = ((snapshot, dry_run), lang, self.store.clock() + 60, *missing)
             return Plan("clarify", "Which room?" if lang == "en" else "In quale stanza?", source="profile")
         extra = recognize_home_extra(text, lang)
         if extra and extra.kind in ("clock", "date", "date_time", "weekday"):
@@ -1438,6 +1476,96 @@ class ConversationCoordinator:
         session.record(text, plan.text, "chat" if plan.source == "chat" else plan.kind, plan.targets)
         return plan
 
+    async def _profile_voice(self, session, text, lang, snapshot, dry_run, flight, listing,
+                             heat_question, record, conversation_id, turn_id, runtime,
+                             expected_action, expected_revision):
+        import profile_audio
+        import profile_commands
+
+        previous, pending = session.pending_audio, session.profile_audio
+        session.abandon_pending()
+        vault = runtime.vault if runtime else None
+        doubt = record.disagreement if record else None
+        scope = (snapshot, lang, dry_run)
+        rows = self.state.home_profile["items"]
+
+        def conflict():
+            session.profile_prompt = None
+            return Plan("clarify", "Please repeat the full command with the room." if lang == "en" else
+                        "Puoi ripetere il comando completo indicando la stanza?",
+                        source="profile", issues=["profile-conflict"])
+
+        try:
+            if (expected_action is not None or expected_revision is not None and expected_revision != snapshot[2]
+                    or record and (record.vosk_conflict or record.vosk_text and text != record.vosk_text)
+                    or record and record.revision != snapshot[2]):
+                return conflict()
+            if lang == "it" and self._current(snapshot):
+                from profile_commands import radiator_question
+                if heat_question and not doubt and _CONFIRM.fullmatch(text.strip()):
+                    question_scope, expires, hint = heat_question
+                    if (question_scope != (snapshot, dry_run) or self.store.clock() >= expires
+                            or radiator_question(rows, hint[0]) != hint):
+                        return _clarification_conflict()
+                    text = hint[1]
+                elif not heat_question and not session.profile_prompt:
+                    heard = text
+                    if doubt:
+                        readings = [r for r in doubt.readings if r]
+                        heard = readings[0] if len(readings) == 1 else ""
+                    hint = radiator_question(rows, heard)
+                    if hint:
+                        session.profile_heat_question = ((snapshot, dry_run), self.store.clock() + 60, hint)
+                        return Plan("clarify", f"Vuoi spegnere il riscaldamento in {hint[3]}?",
+                                    source="profile", issues=["stt-disagreement"])
+
+            # Try the regular local route first, including an exact answer to "Which room?".
+            last_turn = session.history[-1] if session.history else None
+            plan = conflict() if doubt else await self._profile_turn(
+                session, text, lang, snapshot, dry_run, flight, listing)
+            if (plan.kind != "clarify" or flight.dispatched or flight.abandoned or not record
+                    or not record.audio or record.vosk_text or heat_question or listing
+                    or not runtime.config.fallback or not self._current(snapshot)):
+                return plan
+
+            if pending is None:
+                request = profile_audio.evidence(rows, text, lang, doubt)
+                # A known name can fail because a device is offline. Re-transcription
+                # cannot fix availability, permissions or a changed registry.
+                if request and (doubt or not request.exact_target(rows)):
+                    session.pending_audio = turn_id
+                    session.profile_audio = (scope, self.store.clock() + 60, request)
+                return plan
+
+            old_scope, expires, request = pending
+            if (old_scope != scope or self.store.clock() >= expires or
+                    not vault.get(conversation_id, previous)):
+                return plan
+            local = profile_audio.evidence(rows, text, lang, doubt, request)
+            if not local or not local.target or (not doubt and local.exact_target(rows)):
+                return plan
+
+            # Never feed a second transcript to chat, an alias editor or a free-form tool.
+            session.profile_prompt = None
+            turns = [previous, turn_id]
+            try:
+                stt = await _transcribe_pair(runtime, conversation_id, turns, lang)
+                command = profile_audio.verified_command(rows, lang, local, stt["corrected"])
+            except (SttError, profile_commands.Unclear):
+                return conflict()
+            if (not self._current(snapshot) or self.state.stt_runtime is not runtime or
+                    flight.abandoned or self.store.clock() >= expires):
+                return conflict()
+            if session.history and session.history[-1] is not last_turn and session.history[-1].kind == "clarify":
+                session.history.pop()
+            result = await self._profile_turn(session, command, lang, snapshot, dry_run, flight)
+            result.stt = stt
+            return result
+        finally:
+            if vault:
+                vault.discard(conversation_id, previous,
+                              turn_id if record and session.pending_audio != turn_id else None)
+
     async def _handle_locked(self, session, text, language, turn_id, satellite, dry_run, flight,
                              conversation_id, audio_token, expected_action, expected_revision, alias_turn,
                              origin):
@@ -1458,6 +1586,7 @@ class ConversationCoordinator:
             record = vault.get(conversation_id, turn_id) if bound else None
             lang = speech_language(language)
             if record and record.language and record.language != lang:
+                session.profile_prompt = None
                 vault.discard(conversation_id, session.pending_audio, turn_id)
                 session.abandon_pending()
                 return Plan("clarify", "Please repeat the command." if lang == "en" else
@@ -1467,43 +1596,20 @@ class ConversationCoordinator:
                 # The alias catalog may change between the separate STT and
                 # conversation events. Do not reinterpret an old recording.
                 if record is None or record.revision != snapshot[2] or not self._current(snapshot):
+                    session.profile_prompt = None
                     vault.discard(conversation_id, session.pending_audio, turn_id if bound else None)
                     session.abandon_pending()
                     return Plan("reply", "Puoi ripetere il comando con la configurazione attuale?",
                                 issues=["configuration-changed"])
             if getattr(self.state, "home_profile", {}).get("active"):
+                return await self._profile_voice(
+                    session, text, lang, snapshot, dry_run, flight, listing, heat_question, record,
+                    conversation_id, turn_id, runtime, expected_action, expected_revision)
+            if session.profile_audio:
                 if vault:
-                    vault.discard(conversation_id, session.pending_audio, turn_id if bound else None)
+                    vault.discard(conversation_id, session.pending_audio)
+                session.profile_prompt = None
                 session.abandon_pending()
-                if (expected_action is not None or expected_revision is not None and expected_revision != snapshot[2]
-                        or record and (record.vosk_conflict or record.vosk_text and text != record.vosk_text)):
-                    session.profile_prompt = None
-                    return Plan("clarify", "Please repeat." if lang == "en" else "Puoi ripetere?",
-                                source="profile", issues=["profile-conflict"])
-                if lang == "it" and self._current(snapshot):
-                    from profile_commands import radiator_question
-                    rows = self.state.home_profile["items"]
-                    if heat_question and not doubt and _CONFIRM.fullmatch(text.strip()):
-                        scope, expires, hint = heat_question
-                        if (scope != (snapshot, dry_run) or self.store.clock() >= expires
-                                or radiator_question(rows, hint[0]) != hint):
-                            return _clarification_conflict()
-                        text = hint[1]
-                    elif not heat_question and not session.profile_prompt:
-                        heard = text
-                        if doubt:
-                            readings = [r for r in doubt.readings if r]
-                            heard = readings[0] if len(readings) == 1 else ""
-                        hint = radiator_question(rows, heard)
-                        if hint:
-                            session.profile_heat_question = ((snapshot, dry_run), self.store.clock() + 60, hint)
-                            return Plan("clarify", f"Vuoi spegnere il riscaldamento in {hint[3]}?",
-                                        source="profile", issues=["stt-disagreement"])
-                if doubt:
-                    session.profile_prompt = None
-                    return Plan("clarify", "Please repeat." if lang == "en" else "Puoi ripetere?",
-                                source="profile", issues=["profile-conflict"])
-                return await self._profile_turn(session, text, lang, snapshot, dry_run, flight, listing)
             simple = None
             if record and (record.vosk_conflict or record.vosk_text):
                 # Bind the short command to its original text, configuration and
@@ -1526,7 +1632,8 @@ class ConversationCoordinator:
             if doubt and session.pending_alias:
                 vault.discard(conversation_id, session.pending_audio, turn_id)
                 session.abandon_pending()
-                return Plan("reply", "Non ho capito la risposta. Nessun nome salvato.",
+                return Plan("reply", "I missed your answer. The name was not saved." if lang == "en" else
+                            "Non ho capito la risposta. Nessun nome salvato.",
                             issues=["stt-disagreement"])
             if not doubt and (session.pending_alias or is_alias_request(text)):
                 previous = session.pending_alias
@@ -1552,7 +1659,7 @@ class ConversationCoordinator:
                 if vault:
                     vault.discard(conversation_id, previous_audio, turn_id if bound else None)
                 session.abandon_pending()
-                return _clarification_conflict()
+                return _clarification_conflict(language=language)
             suggestion = None
             if (doubt and not session.pending and not session.pending_repeat and not area_prompt
                     and not (temperature_context and temperature_context.confirming)):
@@ -1567,6 +1674,14 @@ class ConversationCoordinator:
                                   or disputed_light_question(catalog, self.light_path, doubt.readings,
                                                             language, satellite))
             previous = vault.get(conversation_id, previous_audio) if vault and previous_audio else None
+            previous_readings = (previous.disagreement.readings
+                                 if previous and previous.disagreement and previous.language == lang else ())
+            if (not doubt and previous_readings and _safe_reading(self.state, text, language)
+                    and (_restates_action(session.pending, text) or _clarification_answer(text, self.state))
+                    and correction_target_conflict(self.state, (*previous_readings, text))):
+                vault.discard(conversation_id, previous_audio, turn_id if bound else None)
+                session.abandon_pending()
+                return _clarification_conflict(language=language, target=True)
             disputed = bool(doubt or session.pending_repeat)
             related_pair = _related_audio(self.state, session, previous, record, text, language)
             related = bool(disputed and previous and record and related_pair)
@@ -1581,7 +1696,9 @@ class ConversationCoordinator:
                 if not extra:
                     vault.discard(conversation_id, previous_audio)
                     question = _speech_question(self.state, session, doubt.readings, language,
-                                                snapshot, scope, turn_id, was_pending, suggestion)
+                                                snapshot, scope, turn_id, was_pending, suggestion,
+                                                target_conflict=correction_target_conflict(
+                                                    self.state, (*previous_readings, *doubt.readings)))
                     if session.pending_audio != turn_id:
                         vault.discard(conversation_id, turn_id)
                     return question
@@ -1711,7 +1828,9 @@ class ConversationCoordinator:
                 try:
                     if not bound or not vault.get(conversation_id, previous_audio):
                         if plan.issues != ["missing-target"] and not plan._rooms:
-                            plan = Plan("reply", "Mi manca una delle registrazioni. Puoi ripetere il comando completo?",
+                            plan = Plan("reply", "I am missing one recording. Can you repeat the full command?"
+                                        if lang == "en" else
+                                        "Mi manca una delle registrazioni. Puoi ripetere il comando completo?",
                                         issues=["stt-fallback-missing-audio"])
                     else:
                         plan, corrected_current = await self._correct(
@@ -1722,7 +1841,9 @@ class ConversationCoordinator:
                     raise
                 except SttError:
                     if plan.issues != ["missing-target"] and not plan._rooms:
-                        plan = Plan("reply", "La ritrascrizione non è disponibile. Puoi ripetere il comando completo?",
+                        plan = Plan("reply", "A second transcription is unavailable. Can you repeat the full command?"
+                                    if lang == "en" else
+                                    "La ritrascrizione non è disponibile. Puoi ripetere il comando completo?",
                                     issues=["stt-fallback-unavailable"])
                 finally:
                     vault.discard(conversation_id, previous_audio, turn_id if bound else None)
@@ -1921,36 +2042,28 @@ class ConversationCoordinator:
             if (record := runtime.vault.get(conversation_id, key)) and record.disagreement
             for reading in record.disagreement.readings
         ]
-        provider = runtime.config.fallback
-        turns = [previous_audio, turn_id]
-        try:
-            corrected, timings = await runtime.correct(conversation_id, turns, language)
-        except SttUnavailable:
-            if not (runtime.accelerator and provider.clarify_disagreement
-                    and runtime.config.primary.kind == "wyoming"):
-                raise
-            # One local recovery on outage. Never retry a rejected interpretation.
-            provider = runtime.config.primary
-            corrected, timings = await runtime.correct(conversation_id, turns, language, local=True)
-        first, answer = corrected
-        stt = {"corrected": corrected, "provider": provider.kind, "latency_ms": timings}
+        stt = await _transcribe_pair(runtime, conversation_id, [previous_audio, turn_id], language)
+        first, answer = stt["corrected"]
+        other_readings = (session.pending or "", text, first, answer)
+        if correction_target_conflict(self.state, (*local_readings, *other_readings)):
+            return _clarification_conflict(stt, language=language, target=True), None
         # A second transcript cannot choose a new color or brightness.
         if any(recognize_home_extra(t, language) or batch.split(t, language) is not None
                or studio_palette.mentions_color(t)
                or light_levels.reserved(self.state, t)
                for t in (first, answer, *local_readings, session.pending or "", text)):
-            return _clarification_conflict(stt), None
+            return _clarification_conflict(stt, language=language), None
         if session.suggestion:
             # A second recognizer cannot grant consent for a dictionary repair.
-            return _clarification_conflict(stt), None
+            return _clarification_conflict(stt, language=language), None
         if room_plan:
             # The spoken value and room arrived in separate turns. A second
             # reading may reveal a conflict, but cannot select either option.
-            if (not _temperature_question(self.state, first)
+            if (not _temperature_question(self.state, first, language)
                     or not compatible_correction(self.state, session.pending, first)
                     or not compatible_correction(self.state, session.pending, answer)
                     or _CANCEL.fullmatch(answer.strip()) or _NEW_REQUEST.search(answer)):
-                return _clarification_conflict(stt), None
+                return _clarification_conflict(stt, language=language), None
             room_plan.stt = stt
             return room_plan, answer
         if session.pending_rooms:
@@ -1960,28 +2073,32 @@ class ConversationCoordinator:
             catalog = self._catalog()
             if (uncertain_command(answer) or _CANCEL.fullmatch(answer.strip())
                     or room_choice(catalog, first, language, self.light_path) != choice):
-                return _clarification_conflict(stt), None
+                return _clarification_conflict(stt, language=language), None
             plan = self._ask_room(choice, session.pending)
             plan.stt = stt
             return plan, answer
-        if not compatible_correction(self.state, first, answer):
-            return _clarification_conflict(stt), None
+        if not compatible_correction(self.state, first, answer, guard_prefix=True):
+            return _clarification_conflict(stt, language=language), None
         if clarification_slots(self.state, answer) or _clarification_answer(answer, self.state):
             effective = corrected_command(self.state, first, answer)
             if any(not preserves_reading(self.state, effective, reading)
                    for reading in local_readings):
-                return _clarification_conflict(stt), None
+                return _clarification_conflict(stt, language=language), None
+            if any(truncated_target_ids(self.state, reading)
+                   and not preserves_reading(self.state, effective, reading)
+                   for reading in other_readings):
+                return _clarification_conflict(stt, language=language, target=True), None
             # A second transcript can supply a missing detail. Any conflict with
             # an already recognized value or target calls for a full restatement.
-            if (not compatible_correction(self.state, session.pending, effective) or
-                    not compatible_correction(self.state, effective, text)):
-                return _clarification_conflict(stt), None
+            if (not compatible_correction(self.state, session.pending, effective, guard_prefix=True) or
+                    not compatible_correction(self.state, effective, text, guard_prefix=True)):
+                return _clarification_conflict(stt, language=language), None
             mentions, units = clarification_slots(self.state, effective) or ((), {})
             known_mentions, known_units = clarification_slots(self.state, session.pending) or ((), {})
             if ((known_mentions and not mentions) or (known_units and not units) or
                     ((has_target_qualifier(session.pending) or has_target_qualifier(text)) and
                      not has_target_qualifier(effective))):
-                return _clarification_conflict(stt), None
+                return _clarification_conflict(stt, language=language), None
             shadow = copy.copy(session)
             shadow.history = copy.copy(session.history)
             if shadow.history:
@@ -1995,7 +2112,9 @@ class ConversationCoordinator:
                     session.history[-1].corrected_user = first
                 plan.stt = stt
                 return plan, answer
-        return Plan("reply", "Il comando resta ambiguo. Puoi ripeterlo per intero, indicando il dispositivo o la stanza?",
+        return Plan("reply", "The command is still unclear. Can you repeat it with the device or room name?"
+                    if speech_language(language) == "en" else
+                    "Il comando resta ambiguo. Puoi ripeterlo per intero, indicando il dispositivo o la stanza?",
                     issues=["stt-fallback-unresolved"], stt=stt), None
 
 

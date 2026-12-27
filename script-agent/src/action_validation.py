@@ -26,6 +26,10 @@ _ON = {"accendi", "accendere", "accendila", "accendilo", "on"}
 _OFF = {"spegni", "spegnere", "spegnila", "spegnilo", "off"}
 _SET = {"metti", "mettiamo", "mettila", "mettilo", "mettile", "mettili", "imposta", "porta",
         "portala", "abbassa", "alzala", "regola", "set", "dim"}
+_LEADING_ACTION = re.compile(
+    r"^\s*(?:(?:turn|switch)\s+(?:on|off)|"
+    + "|".join(sorted(_ON | _OFF | _SET, key=len, reverse=True)) + r")\b\s*", re.I,
+)
 _CLIMATE_NOUNS = {"valvola", "valvole", "termosifone", "termosifoni", "termostato",
                   "termostati", "thermostat", "thermostats", "radiatore", "radiatori"}
 _SINGULAR_CLIMATE_NOUNS = {"valvola", "termosifone", "termostato", "thermostat", "radiatore"}
@@ -39,6 +43,11 @@ _FILLER = set("""la il lo le gli i l un una uno di del della dei delle dello del
     turn to at percent percentage brightness luminosita luminosità livello
     color colore temperatura temperature riscaldamento gradi celsius kelvin k c e and
     """.split()) | _ON | _OFF | _SET | _CLIMATE_NOUNS
+_TARGET_WRAPPERS = _TARGET_QUALIFIERS | {
+    "please", "luce", "luci", "lampada", "lampade", "light", "lights", "lamp", "lamps",
+    "dispositivo", "dispositivi", "device", "devices", "stanza", "room",
+    "riscaldamento", "heating", "radiator",
+}
 _SMALL = ["zero", "uno", "due", "tre", "quattro", "cinque", "sei", "sette",
           "otto", "nove", "dieci", "undici", "dodici", "tredici",
           "quattordici", "quindici", "sedici", "diciassette", "diciotto", "diciannove"]
@@ -445,7 +454,44 @@ def _spoken_alias_allowed(state, tool, field, target, label, info):
 
 
 
-def compatible_correction(state, first, second):
+def truncated_target_ids(state, text):
+    """Collect possible targets of a partial name for use only as a correction guard."""
+    if uncertain_command(text):
+        return set()
+    tokens = words(_LEADING_ACTION.sub("", text, count=1))
+    aliases = catalog_aliases(state)
+    if tuple(tokens) in aliases:
+        return set()
+    while tokens and tokens[0] in _TARGET_WRAPPERS:
+        tokens.pop(0)
+    while tokens and tokens[-1] in _TARGET_WRAPPERS:
+        tokens.pop()
+    name = tuple(tokens)
+    if not name or not name[-1].isalpha() or len(name[-1]) < 4 or name in aliases:
+        return set()
+    end = name[-1]
+    return {target for alias, ids in aliases.items()
+            if alias[:-1] == name[:-1] and (
+                alias[-1].startswith(end) or
+                (alias[-1].startswith(end[:4]) and abs(len(alias[-1]) - len(end)) <= 2))
+            for target in ids}
+
+
+def _mention_ids(mentions):
+    return {target for _, _, ids in mentions for target in ids}
+
+
+def correction_target_conflict(state, readings):
+    """Detect incompatible target evidence across both recordings."""
+    candidates = []
+    for text in readings:
+        ids = truncated_target_ids(state, text) or _mention_ids(resolve_mentions(state, text)[0])
+        if ids:
+            candidates.append(ids)
+    return bool(candidates and not set.intersection(*candidates))
+
+
+def compatible_correction(state, first, second, *, guard_prefix=False):
     """Require one consistent action and no conflicting explicit targets or units."""
     if any(uncertain_command(t) for t in (first, second)):
         return False
@@ -477,28 +523,38 @@ def compatible_correction(state, first, second):
             or (first_units and _uncovered_unit(first, first_mentions, first_tokens))
             or (second_units and _uncovered_unit(second, second_mentions, second_tokens))):
         return False
-    first_ids = set().union(*(ids for _, _, ids in first_mentions)) if first_mentions else set()
-    second_ids = set().union(*(ids for _, _, ids in second_mentions)) if second_mentions else set()
+    first_ids, second_ids = _mention_ids(first_mentions), _mention_ids(second_mentions)
+    if guard_prefix:
+        first_prefix = truncated_target_ids(state, first)
+        second_prefix = truncated_target_ids(state, second)
+        if first_prefix or second_prefix:
+            first_ids, second_ids = first_prefix or first_ids, second_prefix or second_ids
+            return not (first_ids and second_ids and first_ids.isdisjoint(second_ids))
     return not (first_ids and second_ids and first_ids != second_ids)
 
 
 def preserves_reading(state, effective, reading):
     """A recovered command may fill gaps but must retain explicit local constraints."""
-    if not compatible_correction(state, effective, reading):
+    if not compatible_correction(state, effective, reading, guard_prefix=True):
         return False
     # Compatibility checks equality when both texts name a value or target.
     # A missing one is fine in a clarification fragment, never in the result.
     if _intent(reading)[1] and not _intent(effective)[1]:
         return False
-    if resolve_mentions(state, reading)[0] and not resolve_mentions(state, effective)[0]:
+    effective_ids = _mention_ids(resolve_mentions(state, effective)[0])
+    prefix_ids = truncated_target_ids(state, reading)
+    if prefix_ids:
+        if not effective_ids or not effective_ids <= prefix_ids or not clarification_slots(state, effective):
+            return False
+    elif resolve_mentions(state, reading)[0] and not effective_ids:
         return False
-    before, after = set(words(reading)), set(words(effective))
+    before, after = words(reading), words(effective)
     if not _requested_domains(before).issubset(_requested_domains(after)):
         return False
     qualifiers = {"dispositivo", "dispositivi", "device", "devices", "gruppo", "gruppi", "group",
                   "piano", "floor", "stanza", "room", "area", "riscaldamento", "ventola",
                   "luce", "luci", "lampada", "lampade"} | _CLIMATE_NOUNS
-    return (before & qualifiers).issubset(after)
+    return (set(before) & qualifiers).issubset(after)
 
 
 def corrected_command(state, first, answer):
@@ -510,9 +566,7 @@ def corrected_command(state, first, answer):
     if heating.radiator_only(first):
         answer = re.sub(r"^(?:il|lo|la)\s+", "", answer.strip(), count=1, flags=re.I)
     # Remove a repeated leading action before combining a full restatement.
-    action_words = sorted(_ON | _OFF | _SET, key=len, reverse=True)
-    answer = re.sub(r"^\s*(?:" + "|".join(map(re.escape, action_words)) + r")\b\s*",
-                    "", answer, count=1, flags=re.I)
+    answer = _LEADING_ACTION.sub("", answer, count=1)
     if clarification_base(first) == first.strip().casefold():
         return merge_clarification(first, answer)
     first_mentions, _ = resolve_mentions(state, first)
@@ -610,6 +664,8 @@ def clarification_slots(state, text):
     if units and _uncovered_unit(text, mentions, tokens):
         return None
     covered = _unit_word_positions(text)
+    if _switch_action(tokens):
+        covered.add(0)
     if "degrees" in units and _overlaps_target(covered, mentions):
         return None
     for start, end, _ in mentions:
@@ -824,7 +880,13 @@ def _domains(tool):
     return {"light"} if titles.intersection({"lights on off", "multiple area lights"}) else set()
 
 
+def _switch_action(tokens):
+    return tokens[:2] in (["switch", "on"], ["switch", "off"])
+
+
 def _requested_domains(tokens):
+    if _switch_action(tokens):
+        tokens = tokens[2:]
     result = set()
     for domain, names in {
         "light": {"luce", "luci", "lampada", "lampade", "light", "lights", "lamp", "lamps"},
