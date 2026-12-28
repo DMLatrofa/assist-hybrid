@@ -19,8 +19,8 @@ import benchmark
 from action_validation import DirectLight
 from alias_admin import apply_candidate as _apply_candidate
 import overrides
-from providers import (LUNA_MODEL, ProviderConfig, OpenAIProvider, ProviderError, TerminalReply,
-                       protect_secrets, redact_content)
+from providers import (DEFAULT_CHATGPT_CATALOG_MODE, LUNA_MODEL, ProviderConfig, OpenAIProvider,
+                       ProviderError, TerminalReply, protect_secrets, redact_content)
 from benchmark import Fixture
 from const import AppState
 from conversation import ConversationCoordinator, SessionStore, script_availability
@@ -406,7 +406,9 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                 raw.setdefault("extended_history", current.extended_history)
                 tools = raw.get("tools")
                 if isinstance(tools, dict) and tools.get("kind") == "chatgpt":
-                    raw.setdefault("catalog_mode", current.catalog_mode)
+                    catalog_mode = (current.catalog_mode if current.tools.kind == "chatgpt"
+                                    else DEFAULT_CHATGPT_CATALOG_MODE)
+                    raw.setdefault("catalog_mode", catalog_mode)
                 chat = raw.get("chat") or {}
                 if isinstance(chat, dict):
                     raw.setdefault("deepseek_home_context", current.deepseek_home_context
@@ -509,6 +511,7 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
             provider_enabled=hasattr(state, "provider_path"),
             chatgpt_enabled=plan is not None,
             default_chatgpt_model=LUNA_MODEL,
+            default_chatgpt_catalog_mode=DEFAULT_CHATGPT_CATALOG_MODE,
             remote_model=isinstance(state.recognizer, __import__("providers").ToolAdapter),
             context_mode="fixed" if state.recognizer.n_ctx is not None else "automatic",
             max_tokens_source=(

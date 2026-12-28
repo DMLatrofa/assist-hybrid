@@ -6,7 +6,7 @@ A local-first conversation agent for Home Assistant. Try it in English or Italia
 
 **Cloud options in this checkout** · New ChatGPT plan profiles select GPT-6 Luna with low reasoning effort. The preview requires a local image build. DeepSeek and OpenAI speech APIs use separate credentials. [ChatGPT and speech setup](docs/CLOUD.md).
 
-The optional [ChatGPT home catalog](docs/CLOUD.md#chatgpt-home-catalog) lets ChatGPT propose English or Italian commands using your allowed devices, aliases and available actions. Keep the existing routing, consult the catalog after a local miss, or use it for every eligible home request. Hybrid validates each proposal locally.
+New ChatGPT tool profiles use **Hybrid improved** by default. When the usual routing cannot resolve an eligible English or Italian home request, this policy can send ChatGPT your allowed devices, aliases and available actions. Hybrid validates each proposal locally. Review sharing or select **Standard** under [ChatGPT home catalog](docs/CLOUD.md#chatgpt-home-catalog).
 
 ## Start with the dashboard
 

@@ -27,6 +27,7 @@ from typing import Any, Protocol
 
 
 LUNA_MODEL = "gpt-6-luna"
+DEFAULT_CHATGPT_CATALOG_MODE = "fallback"
 _SECRETS = set()
 _STT_HOSTS = {"stt_openai": "https://api.openai.com/v1", "stt_deepseek": "https://api.deepseek.com/v1"}
 _DEEPSEEK_CHAT = {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
@@ -207,6 +208,7 @@ class ProviderConfig:
         if mode == "api" and any(p and p.kind not in ("api", "chatgpt")
                                  for p in (tools, chat, fallback)):
             raise ValueError("API mode requires API providers")
+        # Older provider files can lack a catalog policy. Loading them must keep Standard.
         catalog_mode = raw.get("catalog_mode", "standard")
         if catalog_mode not in ("standard", "fallback", "always"):
             raise ValueError("Invalid catalog mode")
@@ -302,7 +304,8 @@ def initial_providers():
     """Only for a new deployment, before any provider settings exist."""
     if os.getenv("HYBRID_START_CHATGPT") == "true":
         profile = {"kind": "chatgpt", "model": LUNA_MODEL}
-        return {"mode": "hybrid", "tools": profile.copy(), "chat": profile.copy()}
+        return {"mode": "hybrid", "tools": profile.copy(), "chat": profile.copy(),
+                "catalog_mode": DEFAULT_CHATGPT_CATALOG_MODE}
     return {"mode": "local", "tools": {"kind": "gemma"}, "extended_history": True}
 
 

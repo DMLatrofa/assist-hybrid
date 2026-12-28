@@ -229,7 +229,10 @@ form:not(:has(option[value=managed]:checked)) .managed,form:not(:has(option[valu
              'multilingual Whisper model. Skipping speech installation keeps installed models.</p></section>')
     body += '<section><h2>Conversation and script tools</h2>'
     body += check("chatgpt", "Start a new installation with ChatGPT instead of Gemma", cfg.get("HYBRID_START_CHATGPT") == "true")
-    body += '<p>Choose Build from this checkout. Sign in under Settings after startup. For a small host, skip speech installation and choose an STT API in Settings. Existing profiles are preserved.</p></section>'
+    body += ('<p>Choose Build from this checkout. For a small host, skip speech installation and choose an STT API in Settings. '
+             'Existing profiles are preserved.</p><p>New ChatGPT tool profiles use Hybrid improved. After sign-in, an eligible '
+             'home request that the usual routing cannot resolve can send the allowed home catalog to ChatGPT. '
+             'Choose Standard in dashboard Settings to disable sharing through this planner.</p></section>')
     body += '<section><h2>3 &nbsp; Container</h2><select name="image" aria-label="Docker image">'
     if prebuilt:
         body += option("prebuilt","Use the published CPU image",published)

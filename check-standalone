@@ -50,7 +50,12 @@ archive=(script-agent/backups/*.zip)
   ./hybrid restore "$(basename "${archive[0]}")"
   if [[ "$HYBRID_START_CHATGPT" == true ]]; then
     compose run --rm --no-deps -T script-agent /usr/src/.venv/bin/python -c \
-      'from pathlib import Path; from providers import ProviderConfig; assert ProviderConfig.load(Path("/data/providers.json")).tools.kind == "chatgpt"'
+      'from pathlib import Path
+from providers import ProviderConfig
+
+config = ProviderConfig.load(Path("/data/providers.json"))
+assert config.tools.kind == "chatgpt"
+assert config.catalog_mode == "fallback"'
   else
     compose run --rm --no-deps -T script-agent test -s /data/overrides.yaml
   fi

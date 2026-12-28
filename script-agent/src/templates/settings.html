@@ -53,13 +53,13 @@
       {% if chatgpt_enabled %}
       <div id="catalog-settings" class="controls" hidden>
         <label for="catalog-mode">ChatGPT home catalog</label>
-        <select id="catalog-mode" aria-describedby="catalog-sharing catalog-routing" disabled>
-          <option value="standard">Standard (default)</option>
-          <option value="fallback">Use catalog as a fallback</option>
+        <select id="catalog-mode" data-new-profile-mode="{{ default_chatgpt_catalog_mode }}" aria-describedby="catalog-sharing catalog-routing" disabled>
+          <option value="standard">Standard</option>
+          <option value="fallback">Hybrid improved (default for new profiles)</option>
           <option value="always">Always use catalog for eligible home requests</option>
         </select>
-        <p id="catalog-routing" class="muted">Standard keeps the current routing. Fallback consults ChatGPT with the catalog when the usual routing cannot resolve an eligible request. Always consults ChatGPT earlier for eligible home requests.</p>
-        <p id="catalog-sharing" class="muted">Opting in lets ChatGPT receive allowed device and room names, aliases, capabilities, and limited state values relevant to the request. Names can include devices you did not mention. ChatGPT also receives summaries of validated commands from this conversation. This applies to script routing and direct-control profiles. Assist Hybrid still checks permissions and validates proposed actions.</p>
+        <p id="catalog-routing" class="muted">Hybrid improved consults ChatGPT with the catalog when the usual routing cannot resolve an eligible home request. Always consults ChatGPT earlier. Standard disables catalog sharing through this planner.</p>
+        <p id="catalog-sharing" class="muted">Hybrid improved and Always can send ChatGPT allowed device and room names, aliases, capabilities, limited state values, and summaries of validated commands from this conversation. The catalog can include devices you did not mention. This applies to script routing and direct-control profiles. Assist Hybrid checks permissions and validates proposed actions locally.</p>
       </div>
       {% endif %}
       <fieldset>
@@ -237,7 +237,10 @@ effective runtime configuration.</p>
     modelViews.length = 0;
     document.getElementById("provider-mode").value = config.mode;
     document.getElementById("extended-history").checked = config.extended_history === true;
-    if (catalogMode) catalogMode.value = config.catalog_mode || "standard";
+    if (catalogMode) {
+      catalogMode.value = config.tools.kind === "chatgpt" ? config.catalog_mode || "standard" :
+        catalogMode.dataset.newProfileMode;
+    }
     container.replaceChildren();
     for (const role of ["tools", "chat", "chat_fallback", "stt_primary", "stt_fallback"]) {
       const group = document.createElement("fieldset");

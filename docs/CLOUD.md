@@ -35,15 +35,15 @@ In Standard mode, **My home** resolves direct device commands locally. With scri
 
 ## ChatGPT home catalog
 
-Select **ChatGPT** for the tool provider in **Settings**, sign in and choose a **ChatGPT home catalog** policy. Save the settings and restart the service. Existing installations and new profiles start in Standard mode. Switching the tool provider away from ChatGPT resets the policy.
+Select **ChatGPT plan** under **Script tool calling** to review the **ChatGPT home catalog** policy. New ChatGPT tool profiles start with **Hybrid improved**, including when you start a new installation with ChatGPT in setup. Existing profiles keep their saved policy. Older profiles without a saved policy use **Standard**. Choose **Standard** to disable sharing through this planner, then save and restart to apply the policy. Saving a different tool provider clears the ChatGPT policy.
 
 | Policy | When the catalog is shared |
 | --- | --- |
 | Standard | Never through this planner. The existing routing and tool definitions still apply. |
-| Use catalog as a fallback | When the local path cannot resolve an eligible home request. This keeps straightforward commands fast. |
+| Hybrid improved (default for new profiles) | When the usual routing cannot resolve an eligible home request. |
 | Always use catalog for eligible home requests | Before resolving eligible home requests, even if a local rule could handle them. This uses more of the signed-in plan. |
 
-Both opt-in policies send the current text, relevant administrator guidance, summaries of validated commands and outcomes in the same conversation, and the supported action catalog. Every eligible entry can be included, even if its name was absent from the request. Entries include spoken names, aliases, rooms, allowed operations, supported settings and temporary identifiers. Matching lights, heating controls and fans may include a limited state hint. Device names and aliases can identify people. Review them before opting in. The planner excludes raw previous transcripts, unrelated conversations, shopping items, recordings and Home Assistant entity IDs. Speech recognition has its own data settings.
+When a policy consults ChatGPT with the catalog, it sends the current text, relevant administrator guidance, summaries of validated commands and outcomes in the same conversation, and the supported action catalog. Every eligible entry can be included, even if its name was absent from the request. Entries include spoken names, aliases, rooms, allowed operations, supported settings and temporary identifiers. Matching lights, heating controls and fans may include a limited state hint. Device names and aliases can identify people. Review what the catalog contains before using a sharing policy. The planner excludes raw previous transcripts, unrelated conversations, shopping items, recordings and Home Assistant entity IDs. Speech recognition has its own data settings.
 
 The direct profile uses selected or discovered lights, heating controls, temperature and humidity sensors, and configured named scripts. Script routing uses its verified adapters for lighting, room heating, sensors and the timed fan. The catalog also supports active-device lists. The planner cannot call arbitrary Home Assistant services or add new permissions. Shopping, clock and calendar questions, alias setup, whole-home selectors and protected clarification flows retain their own routes. Optional free-form Studio shade interpretation stays on its existing path.
 

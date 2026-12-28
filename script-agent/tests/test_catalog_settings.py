@@ -1,12 +1,14 @@
 import json
+import os
 import re
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from data_backup import backup, restore
-from providers import OpenAIProvider, Profile, ProviderConfig, ToolAdapter
+from providers import OpenAIProvider, Profile, ProviderConfig, ToolAdapter, initial_providers
 from web_server import make_web_server
 
 
@@ -15,9 +17,14 @@ PLAN = {"kind": "chatgpt", "model": "auto"}
 
 class CatalogConfigTests(unittest.TestCase):
     def test_existing_local_and_chatgpt_configs_default_to_standard(self):
-        for raw in ({}, {"mode": "hybrid", "tools": PLAN}):
+        for raw in ({}, {"mode": "hybrid", "tools": PLAN}, {"mode": "hybrid", "chat": PLAN}):
             with self.subTest(raw=raw):
                 self.assertEqual(ProviderConfig.parse(raw).public().get("catalog_mode"), "standard")
+
+    def test_chatgpt_bootstrap_enables_catalog_fallback_for_new_installations(self):
+        for flag, expected in (("true", "fallback"), ("false", "standard")):
+            with self.subTest(flag=flag), patch.dict(os.environ, HYBRID_START_CHATGPT=flag):
+                self.assertEqual(ProviderConfig.parse(initial_providers()).catalog_mode, expected)
 
     def test_rejects_nonstandard_mode_without_chatgpt_tools(self):
         for tools in ({"kind": "gemma"}, {"kind": "local", "model": "m", "endpoint": "http://llm"},
@@ -70,12 +77,34 @@ class CatalogWebSettingsTests(unittest.TestCase):
     def test_catalog_mode_saves_and_reloads_for_chatgpt_tools(self):
         for choice in ("fallback", "always", "standard"):
             with self.subTest(choice=choice):
+                self.path.unlink(missing_ok=True)
                 data = self.settings()
                 data["config"].update(mode="hybrid", tools=PLAN.copy(), catalog_mode=choice)
                 saved = self.client.post("/settings/providers", json=data)
                 self.assertEqual(saved.status_code, 200)
                 self.assertEqual(self.settings()["config"].get("catalog_mode"), choice)
                 self.assertEqual(json.loads(self.path.read_text()).get("catalog_mode"), choice)
+
+    def test_new_chatgpt_tools_default_to_fallback_when_api_omits_catalog_policy(self):
+        for mode in ("hybrid", "api"):
+            with self.subTest(mode=mode):
+                ProviderConfig().save(self.path)
+                data = self.settings()
+                data["config"].pop("catalog_mode")
+                data["config"].update(mode=mode, tools=PLAN.copy(), chat=PLAN.copy())
+                saved = self.client.post("/settings/providers", json=data)
+                self.assertEqual(saved.status_code, 200)
+                self.assertEqual(self.settings()["config"]["catalog_mode"], "fallback")
+                self.assertEqual(json.loads(self.path.read_text())["catalog_mode"], "fallback")
+
+    def test_older_client_preserves_standard_for_legacy_chatgpt_tools(self):
+        self.path.write_text(json.dumps({"mode": "hybrid", "tools": PLAN}))
+        data = self.settings()
+        self.assertEqual(data["config"].pop("catalog_mode"), "standard")
+        data["config"]["tools"]["model"] = "another-model"
+        saved = self.client.post("/settings/providers", json=data)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.settings()["config"]["catalog_mode"], "standard")
 
     def test_older_client_preserves_opt_in_after_changing_chatgpt_model(self):
         self.path.write_text(json.dumps({"mode": "hybrid", "tools": PLAN, "catalog_mode": "fallback"}))
@@ -101,3 +130,5 @@ class CatalogWebSettingsTests(unittest.TestCase):
         picker = re.search(r'<select id="catalog-mode"[^>]*>(.*?)</select>', page.get_data(as_text=True), re.S)
         self.assertIsNotNone(picker)
         self.assertEqual(re.findall(r'<option value="([^"]+)"', picker[1]), ["standard", "fallback", "always"])
+        self.assertIn('data-new-profile-mode="fallback"', picker[0])
+        self.assertIn('>Hybrid improved (default for new profiles)<', picker[1])
