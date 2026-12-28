@@ -49,6 +49,12 @@ The direct profile uses selected or discovered lights, heating controls, tempera
 
 Try a preview such as “Could you turn off the study light and read the office temperature?” or “Mi spegni la luce dello studio e mi dici la temperatura in cucina?” Adjust the names to your home. A proposal can include up to eight distinct entries with one optional read at the end. Hybrid checks the requested names, order, values and permissions locally. An incomplete, conflicting or unsupported proposal stops before dispatch. A failure during dispatch can still leave earlier actions applied. Select **Standard** and restart to restore the previous routing.
 
+### How Hybrid checks a catalog proposal
+
+The local validator separates a recognized introduction or explanation from the request before matching the proposed actions. For example, “I'm working in the study. Could you turn the light on in there?” can use the room named in the first sentence. In “In bagno spegni il riscaldamento, poi la luce”, the second instruction can inherit the first verb within the same room. It cannot inherit a temperature, a color or a brightness setting.
+
+These rules apply within one utterance. A sensor question can supply context for a read only. Hybrid still checks the device, operation, parameters, scope and order against the original catalog. Unclear references, quoted instructions, future conditions and unrecognized phrasing can require a clarification. For best results, name the room and device explicitly when switching between them.
+
 ## Clarification and recovery
 
 In automatic and manual **My home** profiles, the second recognizer can review a single light or heating on/off request after a failed room clarification. For example, “Turn off the light” followed by “Office” works locally when the primary recognizer captures the room correctly. If it hears “Ofice”, both recordings may be transcribed again. This requires the same conversation, input device, language, catalog revision and execution mode within 60 seconds. A partial name only restricts the allowed target. An exact, compatible name is required before dispatch. Multiple actions, value changes, cancellations and incompatible rooms stay out of this retry path. Script routing has separate checks for commands and values.

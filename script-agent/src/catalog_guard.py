@@ -6,6 +6,7 @@ import re
 import unicodedata
 
 from action_validation import _NUMBERS
+from catalog_phrasing import frame
 
 
 def _words(pattern):
@@ -23,7 +24,7 @@ _UNSAFE = _words(
     r"all(?!')|tutt[oiae]|entrambe|entrambi|both"
 )
 _ON = _words(
-    r"(?:ri)?accend(?:i|ere|ila|ilo|ile|ili)|attiv(?:a|i|are|ala|alo)|"
+    r"(?:ri)?accend(?:i|ere|ila|ilo|ile|ili|iamo)|attiv(?:a|i|are|ala|alo)|"
     r"avvi(?:a|i|are)|illumin(?:a|i|are)|acces[oaie]|"
     r"fa(?:i|mmi|re) partire|(?:mi )?fa(?:i|mmi|re) (?:un po'? di )?luce|"
     r"on|start|activate|enable|light up|give (?:me|us) (?:(?:a bit of|some) )?light|"
@@ -36,7 +37,7 @@ _OFF = _words(
     r"off|stop|deactivate|disable|extinguish|turn out|put out"
 )
 _SET = _words(
-    r"impost(?:a|i|are|ala|alo)|mett(?:i|ere|ila|ilo)|porta(?:re|la|lo)?|regol(?:a|i|are|ala|alo)|"
+    r"impost(?:a|i|are|ala|alo)|mett(?:i|ere|ila|ilo)|port(?:a|i|are|ala|alo)|regol(?:a|i|are|ala|alo)|"
     r"abbass(?:a|i|are|ala|alo)|alz(?:a|i|are|ala|alo)|aument(?:a|i|are)|riduc(?:i|e|ere)|"
     r"set|adjust|change|dim|brighten|raise|lower|bring|make"
 )
@@ -44,7 +45,7 @@ _RUN = _words(r"esegu(?:i|ire|imi)|lanci(?:a|are)|run|launch")
 _RELATIVE = _words(r"abbass\w*|alz\w*|aument\w*|riduc\w*|dim|brighten|raise|lower|bring|by")
 _READ = _words(
     r"dimmi|dirmi|dic[io]|dire|controll\w*|verific\w*|leggi|leggimi|elenc\w*|mostr\w*|"
-    r"indicami|quant[oiae]|qual[ei]|che temperatura|che umidit[aà]|(?:posso|vorrei) sapere|"
+    r"indicami|quant[oiae]|qual[ei]|che temperatura|che umidit[aà]|che valore|(?:posso|vorrei) sapere|"
     r"tell|check|read|report|list|show|what(?:'s)?|which|how (?:warm|hot|cold|humid|many)|"
     r"(?:is|are) (?:the|there|any)|(?:does|do) (?:the|any)"
 )
@@ -52,6 +53,7 @@ _STATUS = _words(r"quali|quante|elenc\w*|list|which|how many")
 _HEATING_STATUS = _words(r"scald\w*|in funzione|in uso|are (?:still )?heating|active|running|enabled")
 _REQUEST = _words(
     r"(?:can|could|would|will) you(?: mind)?|do you mind|puoi|potresti|potete|"
+    r"ci(?= (?:accendi|spegni)\b)|accendiamo|"
     r"saresti cos[iì] gentile da|ti dispiac(?:e|erebbe)(?: di)?|"
     r"mi(?= (?:riaccendi|accendi|spegni|attivi|disattivi|fai|imposti|metti|regoli|porti|abbassi|alzi)\b)|"
     r"please|per favore|per piacere|i(?:'d| would) like|vorrei"
@@ -72,7 +74,9 @@ _PLURAL_DEVICE = _words(r"fans|extractors|vents|ventole|aspiratori|ventilatori|"
 _LIGHT_NOUN = _words(r"luc[ei]|lampad[ae]|lampadin[ae]|light(?:s|ing)?|lamps?|bulbs?|leds?")
 _TURN = _words(r"turn(?:ing)?|switch(?:ing)?|put(?:ting)?")
 _LOCATIVE = re.compile(r"^\s*(?:in|nel|nello|nella|dentro|at|inside)\b")
-_HERE = _words(r"lì|là|nella stessa stanza|nello stesso locale|in there|in the same room|there too")
+_HERE = _words(r"lì|là|in quella stanza|nella stessa stanza|nello stesso locale|in there|out there|in the same room|there too")
+_CLITIC = _words(r"(?:accendi|spegni)l([oa])")
+_NOUN_LINK = _words(r"il|lo|la|le|i|gli|l|in|nel|nello|nella|del|della|dello|the|of")
 _SPLIT = re.compile(
     r"(?P<sentence>\?|[;!]|(?<!\d)\.|\.(?!\d)|…)|"
     r"(?P<sequence>\b(?:e poi|e quindi|e infine|poi|quindi|infine|and then|and finally|then|finally)\b)|"
@@ -101,7 +105,7 @@ _FILLER = set("""
     a ad al allo alla ai agli alle da dal dalla dallo dai dagli dalle
     del della dello dei degli delle dell di in nel nella nello nei negli nelle
     sul sulla sullo sui sulle su un uno una il lo la i le gli li l
-    mi me ci ce ti te si per piacere favore cortesia gentile gentilmente grazie anche
+    mi me ci ce ti te si per piacere favore cortesia gentile gentilmente grazie anche pure
     vorrei voglio potrei puoi potresti potete
     ora adesso subito prima poi infine e ed che cosa c s proprio
     quello quella quelle quelli questa questo queste questi
@@ -135,6 +139,7 @@ _ELIDED_ARTICLE = re.compile(r"\ball'$")
 _BRIGHTNESS = {
     100: _words(r"al massimo|massima (?:luminosit[aà]|intensit[aà])|full brightness|maximum brightness"),
     50: _words(r"a met[aà] (?:luminosit[aà]|intensit[aà])|half brightness"),
+    25: _words(r"a un quarto(?: (?:di )?(?:luminosit[aà]|intensit[aà]))?|quarter brightness"),
 }
 _COLORS = {
     "cool_white": r"cool white|cold white|bianc[oa] fredd[oa]",
@@ -318,9 +323,20 @@ def _evidence(body, question, connector, previous, names, aliases):
                     and mentions[0][0]["kind"] == "script" and _SCRIPT_START.search(rest))
     on = bool(_ON.search(_SCRIPT_START.sub(" ", rest) if script_start else rest))
     off = bool(_OFF.search(rest))
+    turn_out = re.search(r"\bturn (?:the )?[\w ]*(?:light|lamp) out\b", body)
+    off = off or bool(turn_out)
     set_value = bool(_SET.search(rest))
     run = bool(_RUN.search(rest) or script_start)
     domains = {kind for kind, pattern in _DOMAINS.items() if pattern.search(rest + " " + target_surface)}
+    if (domains == {"light"} and not properties and not off and not run
+            and re.search(r"\bmetti (?:la )?luce\b", body)):
+        set_value = False
+        on = True
+    clitic = _CLITIC.search(rest)
+    if not domains and previous and connector == "sequence" and clitic:
+        if previous.kind != {"a": "light", "o": "heating"}[clitic[1]]:
+            return None
+        domains.add(previous.kind)
     explicit_kind = bool(domains)
     polite = bool(_REQUEST.search(rest) or coordinated and previous and previous.polite)
     if not read and (_SELF_MODAL.search(rest) or _POSITION.search(body)):
@@ -353,7 +369,7 @@ def _evidence(body, question, connector, previous, names, aliases):
     else:
         if question and not polite:
             return None
-        if _STATE.search(rest) or on and off:
+        if _STATE.search(rest) or _HEATING_STATUS.search(rest) or on and off:
             return None
         if "degrees" in properties:
             if set(properties) != {"degrees"} or domains - {"heating", "temperature"} or on or off:
@@ -369,6 +385,15 @@ def _evidence(body, question, connector, previous, names, aliases):
             if len(domains) > 1 or domains & {"temperature", "humidity"} or set_value:
                 return None
             kind, op = next(iter(domains), "light"), "on" if on else "off"
+        elif (previous and previous.op in {"on", "off"} and not previous.values
+              and connector == "sequence" and len(domains) == 1
+              and domains <= {"light", "heating", "fan"} and not set_value):
+            # "Switch off the radiator, then the light." Carry only polarity.
+            # Location still needs an explicit target or a scoped room.
+            kind = next(iter(domains))
+            if _NOUN_LINK.sub(" ", _DOMAINS[kind].sub(" ", rest)).strip(" ,.'"):
+                return None
+            op = previous.op
         elif previous and connector in {"sequence", "joined"} and mentions and _LOCATIVE.match(body):
             if set_value or domains - {previous.kind}:
                 return None
@@ -380,11 +405,19 @@ def _evidence(body, question, connector, previous, names, aliases):
     if op != "read" and kind in {"light", "heating", "fan"} and not _device_operands(body, matches, kind):
         return None
     residual = rest
+    if turn_out and kind == "light":
+        residual = _words("out").sub(" ", residual)
+    if "degrees" in properties:
+        residual = _words(r"keep|tieni|scegli").sub(" ", residual)
+    if "brightness" in properties:
+        residual = _words(r"con|with").sub(" ", residual)
+    if read:
+        residual = _words(r"valore|rileva|rilevi|segna|sensore|sensor|from|reading|showing").sub(" ", residual)
     for pattern in (_DEGREE_READ, _ON, _OFF, _READ, _REQUEST, _SET, _RUN, _TURN,
                     _HEATING_STATUS, _HERE, _NOW, *_DOMAINS.values()):
         residual = pattern.sub(" ", residual)
     if kind.endswith("_on"):
-        residual = _words(r"have").sub(" ", residual)
+        residual = _words(r"have|their|risultano").sub(" ", residual)
     tokens = re.findall(r"\w+|[^\s,.'’\w]", residual)
     if set(tokens) - _FILLER or re.search(r"\b(?:and|e|ed)\s*$", body):
         return None
@@ -488,10 +521,17 @@ def grounded(text: str, language: str, rows: list[dict], actions: list[dict]) ->
     if (language.lower().replace("_", "-").split("-")[0] not in {"it", "en"}
             or not text or not actions or any(unicodedata.category(char).startswith("C") for char in text)):
         return False
-    text = _normalize(text)
-    if _UNSAFE.search(text) or re.search(r"\b(?:and|then|e|ed|poi|quindi|infine)[.,!?; ]*$", text):
-        return False
     names, aliases = _catalog_names(rows)
+    request = frame(_normalize(text), names, aliases, _UNSAFE.search, _DOMAINS)
+    if request is None:
+        return False
+    text = request.text
+    if request.count is not None and len(actions) != request.count:
+        return False
+    if request.read_only and (len(actions) != 1 or actions[0].get("op") != "read"):
+        return False
+    if not text or re.search(r"\b(?:and|then|e|ed|poi|quindi|infine)[.,!?; ]*$", text):
+        return False
     evidence = []
     for body, question, connector in _segments(text, aliases):
         if not question and not aliases.search(body) and _background(body):
@@ -518,7 +558,7 @@ def grounded(text: str, language: str, rows: list[dict], actions: list[dict]) ->
         shared = ""
         if index + 1 < len(evidence) and evidence[index + 1][2] == "joined":
             shared = _one_area(evidence[index + 1][1])
-        if connector == "joined" and previous_area:
+        if connector == "joined" and previous_area and not selected:
             if shared and shared != previous_area:
                 return False
             shared = previous_area
