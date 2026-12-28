@@ -12,12 +12,12 @@ from tool_mapping import required_fields
 
 
 _AMOUNT = rf"(?P<amount>{_DEGREES.pattern})"
-_DIRECT = re.compile(rf"(?:metti|mettiamo|imposta) (?P<room>.+) a {_AMOUNT}")
+_DIRECT = re.compile(rf"(?:metti|mettiamo|imposta|porta) (?P<room>.+) a {_AMOUNT}")
 _RECONSTRUCTED = re.compile(rf"imposta {_AMOUNT} (?P<room>.+)")
 _CELSIUS = re.compile(r"(?:gradi(?: celsius| e mezzo)?|°\s*c|℃)$")
 _ROOM_PREFIX = re.compile(r"^(?:(?:il|lo|la) |l['’])")
 _TEMPERATURE_PREFIX = re.compile(
-    r"^(?:la (?:temperatura|valvola)|il termosifone) (?:in |nel |nello |nella |di |del |dello |della |dell['’])"
+    r"^(?:la (?:temperatura|valvola)|il (?:termostato|termosifone|riscaldamento)) (?:in |nel |nello |nella |di |del |dello |della |dell['’])"
 )
 _ROOM_FRAGMENT = re.compile(
     rf"(?:e ti )?(?P<room>[a-zàèéìòù]+(?: [a-zàèéìòù]+){{0,4}}?) a {_AMOUNT}[.!]?"

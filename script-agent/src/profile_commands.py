@@ -2,7 +2,9 @@
 from dataclasses import dataclass
 import re
 
+from action_validation import uncertain_command
 import inventory_commands as inventory
+from request_phrasing import normalize_request
 import status_queries
 from home_profile import catalog, clean, identity
 from studio_palette import PALETTE, ALIASES
@@ -20,8 +22,12 @@ class Unclear(ValueError):
     pass
 
 
+def matching(rows, role, names):
+    return [row for row in rows if row["role"] == role and names.intersection(row["names"])]
+
+
 def one(rows, role, name):
-    matches = [r for r in rows if r["role"] == role and name in r["names"]]
+    matches = matching(rows, role, {name})
     if len(matches) != 1:
         raise Unclear
     return matches[0]
@@ -29,48 +35,93 @@ def one(rows, role, name):
 
 def noun_forms(value):
     """Keep the original phrase and each step of stripping its preposition and article."""
-    rest = re.sub(r"^(?:in|nel|nello|nella|di|del|dello|della|al|alla) ", "", value)
-    return value, rest, re.sub(r"^(?:the|la|il|lo|i|le) ", "", rest)
+    rest = re.sub(r"^(?:(?:in|on|at|nel|nello|nella|nei|negli|nelle|di|del|dello|della|dei|degli|delle|al|alla) "
+                  r"|(?:nell|dell|all)')", "", value)
+    return value, rest, re.sub(r"^(?:(?:the|la|il|lo|i|le|gli) |l')", "", rest)
 
 
 def noun(value):
     return noun_forms(value)[-1]
 
 
-def lighting(rows, value, verb):
-    value = noun(re.sub(r"^(?:luce|lampada|light) ", "", value))
-    value = re.sub(r" light(?=$| (?:to |at )?\d{1,3}\s*(?:%|percent)$)", "", value)
-    choices = []
-    for row in rows:
-        if row["role"] != "lights":
+LIGHT = r"luce|luci|lampad[ae]|lampadin[ae]|lights?|lamps?"
+HEAT = r"riscaldamento|termo[ -]?sifon[ei]|radiator[esi]?|heating|termostat[oi]|thermostats?|calorifer[ei]|valvol[ae]"
+ON = ("turn on", "switch on", "accendi", "attiva")
+OFF = ("turn off", "switch off", "spegni", "disattiva")
+SET = ("set", "imposta", "metti")
+COMMAND = re.compile(r"(" + "|".join((*ON, *OFF, *SET)) + r") (.+)")
+LOCATIVE = r"(?:(?:in|on|at|nel|nello|nella|nei|negli|nelle) |nell')"
+
+TONE_NAMES = {"red": "rosso", "blue": "blu", "green": "verde", "yellow": "giallo",
+              "purple": "viola", "pink": "rosa", "orange": "arancione", **ALIASES}
+WHITES = {name: 2700 for name in ("white", "warm white", "bianco", "bianca", "bianco caldo", "bianca calda")}
+WHITES.update({name: 6000 for name in ("cool white", "bianco freddo", "bianca fredda")})
+TONE = "|".join(sorted(PALETTE.keys() | TONE_NAMES.keys() | WHITES.keys(), key=lambda name: (-len(name), name)))
+BRIGHTNESS = re.compile(r"(?:^| )(?:(?:al|a|to|at) |all')?"
+                        r"(?:(?P<number>\d{1,3}|one|uno)\s*(?:%|percent|per cento)|massimo|full brightness)$")
+TEMPERATURE = re.compile(r"(.+?) (?:a|to|at) (\d{1,2}(?:[.,]\d)?)"
+                         r"(?P<half> and a half)?\s*(?P<unit>gradi|°c?|degrees)?(?P<mezzo> e mezzo)?")
+
+
+def device_forms(value, words):
+    """Extract a device noun before or after its complete configured name."""
+    names = set()
+    for form in noun_forms(value):
+        front = re.fullmatch(rf"(?:{words}) (.+)", form)
+        back = re.fullmatch(rf"(.+) (?:{words})", form)
+        for match in (front, back):
+            if match:
+                names.update(noun_forms(match[1]))
+    return names
+
+
+def light_setting(value):
+    """Yield the full target and its optional brightness and color."""
+    options = {}
+    pct = BRIGHTNESS.search(value)
+    if pct:
+        number = pct["number"]
+        brightness = 100 if number is None else 1 if number in ("one", "uno") else int(number)
+        if not 1 <= brightness <= 100:
+            return
+    yield value, {}
+    if pct:
+        options["brightness_pct"] = brightness
+        value = value[:pct.start()]
+        yield value, options
+    tone = re.search(rf"(?:^| )(?:(?:to|su|a) )?({TONE})$", value)
+    if tone:
+        yield value[:tone.start()], {**options, **light_tone(tone[1])}
+    front = re.fullmatch(rf"({LIGHT}) ({TONE}) ({LOCATIVE}.+)", noun(value))
+    if front:
+        yield f"{front[1]} {front[3]}", {**options, **light_tone(front[2])}
+
+
+def light_tone(tone):
+    if tone in WHITES:
+        return {"color_temp_kelvin": WHITES[tone]}
+    return {"hs_color": PALETTE[TONE_NAMES.get(tone, tone)]}
+
+
+def lighting(rows, value, verb, shared_room=""):
+    if verb == "off":
+        settings = [] if BRIGHTNESS.search(value) else [(value, {})]
+    else:
+        settings = light_setting(value)
+    for target, options in settings:
+        if not options and verb == "set":
             continue
-        for name in row["names"]:
-            if value != name and not value.startswith(name + " "):
-                continue
-            tail = value[len(name):].strip()
-            options = {}
-            pct = re.search(r"(?:^| )(?:(?:al|a|to|at) )?(\d{1,3})\s*(?:%|percent|per cento)$", tail)
-            if pct and 1 <= int(pct[1]) <= 100:
-                options["brightness_pct"] = int(pct[1])
-                tail = tail[:pct.start()].strip()
-            if tail:
-                tone = {"red": "rosso", "blue": "blu", "green": "verde", "yellow": "giallo",
-                        "purple": "viola", "pink": "rosa", "orange": "arancione", **ALIASES}.get(tail, tail)
-                if tone in PALETTE:
-                    options["hs_color"] = PALETTE[tone]
-                elif tone in ("white", "warm white", "bianca", "bianco", "bianca calda", "cool white", "bianca fredda"):
-                    options["color_temp_kelvin"] = 6000 if tone in ("cool white", "bianca fredda") else 2700
-                else:
-                    continue
-            if (verb == "off" and options) or (verb == "set" and not options):
-                continue
-            choices.append(Action(row, "off" if verb == "off" else "on", options))
-    if len(choices) != 1:
-        raise Unclear
-    return choices[0]
+        names = set(noun_forms(target)) | device_forms(target, LIGHT)
+        if options and shared_room and re.fullmatch(LIGHT, noun(target)):
+            names.update(noun_forms(shared_room))
+        for row in matching(rows, "lights", names):
+            yield Action(row, "off" if verb == "off" else "on", options)
 
 
 def missing_room(text, lang):
+    text = normalize_request(text, lang)
+    if uncertain_command(text):
+        return None
     text = clean(text)
     pattern = (r"(?:turn|switch) (?:on|off) (?:the )?(light|radiator)" if lang == "en" else
                r"(?:accendi|spegni) (?:(?:la|il) )?(luce|termosifone)")
@@ -79,71 +130,151 @@ def missing_room(text, lang):
         return ("lights" if match[1] in ("light", "luce") else "heat"), text
 
 
-def clause(rows, text, lang):
+def clause(rows, text, *, word="", default_role="lights", shared_room=""):
     script = re.fullmatch(r"(?:run|start|avvia|esegui) (.+)", text)
     if script:
         return Action(one(rows, "script", script[1]), "run", {})
-    command = re.fullmatch(r"(?:(accendi|attiva|spegni|disattiva|imposta|metti|turn on|turn off|switch on|switch off|set) )?(.+)", text)
-    if not command:
-        raise Unclear
-    word, value = command.groups()
-    verb = ("on" if word in ("turn on", "switch on", "accendi", "attiva") else
-            "off" if word in ("turn off", "switch off", "spegni", "disattiva") else "set")
-    value = noun(value)
-    # A spoken alias may include a device noun. Refuse conflicting short and long forms.
-    literal = [row for row in rows if row["role"] == "lights" and value in row["names"]]
-    heat = re.fullmatch(r"(?:riscaldamento|termosifon[ei]|radiator[ei]?|radiators|heating|temperatura|temperature) (.+)", value)
-    setting = re.fullmatch(r"(.+?) (?:a|to|at) (\d{1,2}(?:[.,]\d)?)\s*(?:gradi|°c?|degrees)?", value)
-    if setting and verb != "off" and (heat or re.search(r"(?:gradi|°c?|degrees)$", value)):
-        if literal:
-            raise Unclear
-        dest = re.sub(r"^(?:riscaldamento|termosifone|radiator|heating|temperatura|temperature) ", "", setting[1])
-        return Action(one(rows, "heat", noun(dest)), "on", {"temperature": float(setting[2].replace(",", "."))}, verb == "on")
-    if heat and not literal and verb != "set":
-        return Action(one(rows, "heat", noun(heat[1])), verb, {})
-    if heat or not word and not value.startswith(("luce ", "light ", "lampada ")):
-        raise Unclear
-    try:
-        parsed = lighting(rows, value, verb)
-    except Unclear:
-        if len(literal) != 1 or verb == "set":
-            raise
-        return Action(literal[0], verb, {})
-    if literal and parsed.row != literal[0]:
-        raise Unclear
-    return parsed
-
-
-def resolve(rows, text, lang, listed=None):
-    if re.search(r"\b(?:non|no|mai|not|never|don't|except|tranne|senza|unless)\b", text):
-        raise Unclear
-    parts = re.split(r",? (?:e|ed|and) (?=(?:spegni|accendi|attiva|disattiva|metti|imposta|avvia|esegui|turn|switch|set|run|start) )", text)
-    if len(parts) > 1:
-        if len(parts) > 8:
-            raise Unclear
-        actions = [clause(rows, part, lang) for part in parts]
+    command = COMMAND.fullmatch(text)
+    if command:
+        word, value = command.groups()
     else:
-        request = inventory.parse(text, lang, max_rooms=len(rows))
-        if request:
-            role = request.kind
-            pool = rows
-            if role == "follow":
-                if not listed or request.reference and request.reference != listed.kind:
-                    raise Unclear
-                role = listed.kind
-                pool = [r for r in rows if r["id"] in listed.items]
-            if role not in ("lights", "heat", "both"):
+        value = text
+    verb = "on" if word in ON else "off" if word in OFF else "set"
+    literal = set(noun_forms(value))
+    setting = TEMPERATURE.fullmatch(value)
+    if setting and word and verb != "off":
+        dest, number = setting[1], setting[2]
+        forms = device_forms(dest, HEAT + r"|temperature|temperatura")
+        if forms or setting["unit"]:
+            half = bool(setting["half"] or setting["mezzo"])
+            if (half and (not setting["unit"] or not number.isdecimal())
+                    or setting["half"] and setting["mezzo"]
+                    or device_forms(dest, LIGHT) or matching(rows, "lights", literal)):
                 raise Unclear
-            selection = ([one(pool, role, name) for name in request.rooms] if request.rooms else
-                         [r for r in pool if r["role"] in (("lights", "heat") if role == "both" else (role,))])
-            actions = [Action(r, request.action, {}) for r in selection]
+            names = set(noun_forms(dest)) | forms
+            matches = matching(rows, "heat", names)
+            if len(matches) != 1:
+                raise Unclear
+            temperature = float(number.replace(",", ".")) + (0.5 if half else 0)
+            return Action(matches[0], "on", {"temperature": temperature}, verb == "on")
+    heat = device_forms(value, HEAT)
+    if heat or default_role == "heat" and not device_forms(value, LIGHT):
+        matches = matching(rows, "heat", literal | heat)
+        if (verb == "set" or len(matches) != 1
+                or heat and matching(rows, "lights", literal | device_forms(value, LIGHT))):
+            raise Unclear
+        return Action(matches[0], verb, {})
+    if not word and not device_forms(value, LIGHT) and not re.search(rf"(?:^| )(?:{LIGHT})(?: |$)", value):
+        raise Unclear
+    choices = []
+    for action in lighting(rows, value, verb, shared_room):
+        if action not in choices:
+            choices.append(action)
+    if len(choices) != 1:
+        raise Unclear
+    return choices[0]
+
+
+JOIN = re.compile(r"[,;] (?:(?:e|ed|and) )?(?:(?:poi|quindi|infine|then|finally) )?"
+                  r"| (?:e|ed|and) (?!mezzo\b|a half\b)(?:(?:poi|quindi|infine|then|finally) )?"
+                  r"| (?:poi|quindi|infine|then|finally) ")
+UNSAFE = re.compile(r"\b(?:no|except|tranne|or|o|oppure|perhaps|magari|anzi|but|ma|"
+                    r"when|whenever|once|before|after|until|quando|dopo|prima che|a meno che)\b")
+READ_CLAUSE = re.compile(r"(?:check|read|tell me|show me|dimmi|controlla|leggi|verifica|che|quali|quanti)\b")
+
+
+def direct_clause(text, lang):
+    text = re.sub(r"^(?:prima|first) | (?:prima|first)$", "", text)
+    if lang == "it":
+        text = re.sub(r"^(accendi|spegni|attiva|disattiva) prima ", r"\1 ", text)
+        text = re.sub(rf"^({LOCATIVE}.+?) voglio ((?:la )?(?:{LIGHT})) (.+)$", r"imposta \2 \1 \3", text)
+        text = re.sub(r"^(?:abbassa|alza) (?=(?:la )?(?:luce|lampada) )", "imposta ", text)
+        setting = re.fullmatch(r"porta (.+)", text)
+        if setting and TEMPERATURE.fullmatch(setting[1]):
+            text = "imposta " + setting[1]
+    text = clean(normalize_request(text, lang))
+    if lang == "en" and text.startswith("dim "):
+        pct = BRIGHTNESS.search(text)
+        if (not pct or not pct["number"] or not re.search(rf"\b(?:{LIGHT})\b", text)
+                or re.search(rf"\b(?:{TONE})\b", text[:pct.start()])):
+            raise Unclear
+        text = "set " + text[4:]
+    return text
+
+
+def compound(rows, parts):
+    if len(parts) > 8:
+        raise Unclear
+    shared_room = ""
+    if len(parts) == 2:
+        light, heat = map(COMMAND.fullmatch, parts)
+        if (light and light[1] in SET and heat and heat[1] in (*ON, *OFF)
+                and any(options and re.fullmatch(LIGHT, noun(target)) for target, options in light_setting(light[2]))):
+            room = re.fullmatch(rf"(?:{HEAT}) ({LOCATIVE}.+)", noun(heat[2]))
+            if room:
+                shared_room = room[1]
+    actions = []
+    word, default_role = "", "lights"
+    for index, part in enumerate(parts):
+        command = COMMAND.fullmatch(part)
+        if command:
+            word = command[1]
+            action = clause(rows, part, shared_room=shared_room if index == 0 else "")
+            default_role = action.row["role"]
+            if action.options:
+                word = ""
+        elif re.fullmatch(r"(?:run|start|avvia|esegui) .+", part):
+            word = ""
+            action = clause(rows, part)
+        elif word in (*ON, *OFF) and not READ_CLAUSE.match(part):
+            action = clause(rows, part, word=word, default_role=default_role)
+            if action.options or action.row["role"] != default_role:
+                raise Unclear
         else:
-            shared = re.fullmatch(r"(accendi|spegni|turn on|turn off) (.+)", text)
-            if shared and re.search(r" (?:e|and) ", shared[2]):
-                actions = [clause(rows, shared[1] + " " + name, lang)
-                           for name in re.split(r" (?:e|and) ", shared[2])]
-            else:
-                actions = [clause(rows, text, lang)]
+            raise Unclear
+        actions.append(action)
+    if shared_room and (not actions[0].row["area"] or actions[0].row["area"] != actions[1].row["area"]):
+        raise Unclear
+    return actions
+
+
+def resolve(rows, text, lang, listed=None, *, incomplete=()):
+    text = normalize_request(text, lang)
+    text = " ".join(text.casefold().replace("’", "'").split())
+    if text.endswith("?"):
+        parts = JOIN.split(text, maxsplit=1)
+        if len(parts) == 2:
+            first = normalize_request(parts[0] + "?", lang)
+            if not first.endswith("?") and COMMAND.fullmatch(first):
+                text = first + ", " + parts[1][:-1]
+    if UNSAFE.search(text) or uncertain_command(text):
+        raise Unclear
+    text = clean(text)
+    if lang == "it":
+        text = re.sub(r"^per favore,? |,? (?:per favore|grazie)$", "", text)
+    elif lang == "en":
+        text = re.sub(r"^please,? |,? (?:please|thanks)$", "", text)
+    request = inventory.parse(text, lang, max_rooms=len(rows))
+    if request and request.kind == "invalid":
+        raise Unclear
+    if request and (not request.rooms or request.kind == "follow"):
+        role = request.kind
+        pool = rows
+        if role == "follow":
+            if not listed or request.reference and request.reference != listed.kind:
+                raise Unclear
+            role = listed.kind
+            pool = [r for r in rows if r["id"] in listed.items]
+        if role not in ("lights", "heat", "both"):
+            raise Unclear
+        if incomplete and not request.rooms and (request.kind == "both" or request.kind in incomplete):
+            raise Unclear
+        selection = ([one(pool, role, name) for name in request.rooms] if request.rooms else
+                     [r for r in pool if r["role"] in (("lights", "heat") if role == "both" else (role,))])
+        actions = [Action(r, request.action, {}) for r in selection]
+    else:
+        parts = [direct_clause(part, lang) for part in JOIN.split(text)]
+        actions = compound(rows, parts) if len(parts) > 1 else [clause(rows, parts[0])]
     if not actions or len(set(a.row["id"] for a in actions)) != len(actions):
         raise Unclear
     return actions
@@ -212,11 +343,15 @@ def service(action, state, default):
 def sensor(rows, text):
     for role, pattern in (
         ("temperature", r"(?:quanti gradi (?:ci sono|fa)|che temperatura (?:c'è|fa)|temperatura|what(?:'s| is) the temperature|temperature) (.+)"),
-        ("humidity", r"(?:qual è l'umidità|umidità|what(?:'s| is) the humidity|humidity) (.+)"),
+        ("humidity", r"(?:(?:qual è|a quanto sta) l'umidità|umidità|what(?:'s| is) the humidity|humidity) (.+)"),
     ):
         match = re.fullmatch(pattern, text)
         if match:
-            return one(rows, role, noun(match[1]))
+            names = set(noun_forms(match[1]))
+            matches = matching(rows, role, names)
+            if len(matches) != 1:
+                raise Unclear
+            return matches[0]
 
 
 def label(action, params, en):
@@ -246,6 +381,7 @@ async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, 
     state = coordinator.state
     en = lang == "en"
     rows = profile["items"]
+    raw = text
     text = clean(text)
     scope = (snapshot, dry_run, "profile")
     if listing and (listing.scope != scope or listing.lang != lang or listing.expires <= coordinator.store.clock()):
@@ -294,7 +430,7 @@ async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, 
                 session.listing = inventory.Listing(scope, coordinator.store.clock() + 60, lang, role, ids)
                 plan._listen_for_followup = True
             return plan
-        reading = sensor(rows, text)
+        reading = sensor(rows, status_queries.read_question_body(text, lang))
         if reading:
             live = checked(reading, info, available)
             unit = live.attributes.get("unit_of_measurement")
@@ -304,7 +440,7 @@ async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, 
         item = re.fullmatch(r"(aggiungi|completa|add|complete) (.{1,100}?) (?:alla lista della spesa|dalla lista della spesa|to the shopping list|on the shopping list)", text)
         if item or text in ("lista della spesa", "leggi la lista della spesa", "what's on the shopping list", "read the shopping list"):
             todo = next((r for r in rows if r["role"] == "shopping"), None)
-            if not todo or re.search(r"\b(?:e|and|non|not)\b", text):
+            if not todo or re.search(r"\b(?:e|and|non|not)\b", text) or item and uncertain_command(raw):
                 raise Unclear
             checked(todo, info, available)
             if item and item[1] in ("aggiungi", "add"):
@@ -318,11 +454,7 @@ async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, 
                     raise Unclear
                 actions = [Action(todo, "complete", {"item": matches[0], "status": "completed"})]
         else:
-            actions = resolve(rows, text, lang, listing)
-            if profile.get("incomplete"):
-                bulk = inventory.parse(text, lang, max_rooms=len(rows))
-                if bulk and not bulk.rooms and (bulk.kind == "both" or bulk.kind in profile["incomplete"]):
-                    raise Unclear
+            actions = resolve(rows, raw, lang, listing, incomplete=profile.get("incomplete", ()))
         calls = [service(a, checked(a.row, info, available), profile["degrees"]) for a in actions]
         if profile.get("automatic"):
             for action, (_, name, params) in zip(actions, calls):

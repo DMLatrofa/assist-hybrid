@@ -870,7 +870,8 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
             variables = dict(call.variables)
             if plan.kind == "action" and satellite:
                 variables["satellite"] = satellite.as_script_variable(language)
-            can_run = (plan.kind == "action" and len(plan.calls) == 1
+            can_run = (plan.kind == "action" and not getattr(plan, "_following_read", None)
+                       and len(plan.calls) == 1
                        and plan.source not in ("batch-run", "home-extra"))
             call_info = {
                 "script_id": call.script_id, "unknown_tool": False,

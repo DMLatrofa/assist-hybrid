@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 from alias_language import is_alias_request, safe_alias
+from request_phrasing import normalize_request
 import voice_aliases as va
 from diagnostics import measure, trace_turn
 from fast_intents import LightFastPath, is_light_reference, light_repetition
@@ -534,12 +535,29 @@ class ConversationCoordinator:
                 runtime.vault.discard(audio_session, session.pending_audio)
         return self.store.get(key, on_evict=discard_audio)
 
+    def _script_request(self, text, language):
+        """Check identifiers that would disappear when rewriting a request."""
+        command = normalize_request(text, language)
+        if command == text or speech_language(language) != "it":
+            return command
+        if "aspiratore" in text.casefold() and "ventola" in command:
+            aliases = catalog_aliases(self._catalog())
+            for name in ("aspiratore", "aspiratore bagno", "aspiratore del bagno", "aspiratore in bagno"):
+                if aliases.get(tuple(name.split()), set()) - {"switch.ventola_bagno"}:
+                    return None
+        if heating.control_request(command):
+            route = heating.heating_match(self._catalog(), command, language)
+            if route and sum(area == route.target and entity.startswith("climate.")
+                             for entity, area in self.state.geometry.entity_areas.items()) > 1:
+                return None
+        return command
+
     async def plan(self, conversation_id: str, text: str, language: str,
                    satellite=None) -> Plan:
         """Inspect the current session and propose an action without executing it."""
         session = self._session(conversation_id, satellite=satellite)
 
-        async def inspect():
+        async def inspect(text):
             if getattr(self.state, "home_profile", {}).get("active"):
                 return await self._profile_turn(session, text, speech_language(language), self._snapshot(), True)
             previous = session.pending_alias
@@ -547,7 +565,10 @@ class ConversationCoordinator:
                 return await self._alias_turn(None, text, language, conversation_id, None,
                                               None, True, self._snapshot(), previous, None)
             satellite_variable = satellite.as_script_variable(language) if satellite else None
-            extra = recognize_home_extra(text, language)
+            text = self._script_request(text, language)
+            if text is None:
+                return Plan("clarify", "Quale dispositivo intendi?", issues=["ambiguous-target"])
+            extra = recognize_home_extra(text, language, self.state)
             if extra:
                 return await self._home_extra(extra, self._snapshot(), True)
             compound = await self._compound(text, language, satellite,
@@ -567,7 +588,7 @@ class ConversationCoordinator:
             return followup or await self._plan(session, text, language, satellite)
 
         async with session.lock:
-            return await trace_turn(self.state, "tester", inspect)
+            return await trace_turn(self.state, "tester", lambda: inspect(text))
 
     def _level_turn(self, session, text, language, satellite, scope):
         if (not light_levels.enabled(self.state)
@@ -702,8 +723,35 @@ class ConversationCoordinator:
                                  "status": "unknown" if result.issue else "accepted"})
         return plan
 
+    async def _english_setting(self, text, language, satellite, scope):
+        catalog = self._catalog()
+        heat = english_commands.temperature(catalog, text)
+        if heat:
+            return self._validate(catalog, heat.text, [heat.proposal], satellite, language, (), heat)
+        setting = english_commands.lamp_setting(catalog, self.light_path, text)
+        if not setting:
+            return None
+        command, target = setting
+        # The Italian adapters enforce hardware limits and select just one script.
+        plan = await self._batch_item(command, "it", satellite, scope)
+        if plan and plan.kind == "action" and plan.targets == (target,):
+            plan.text = "Preview — " + text.rstrip(".!") + "."
+            return plan
+        return Plan("clarify", "Which light and setting did you mean?", issues=["invalid-light-level"])
+
     async def _batch_item(self, text, language, satellite, scope):
         """Resolve a complete clause without history, generic chat or model tool calls."""
+        text = self._script_request(text, language)
+        if text is None:
+            return None
+        if speech_language(language) == "en":
+            setting = await self._english_setting(text, language, satellite, scope)
+            if setting:
+                return setting
+            catalog = self._catalog()
+            _, match = english_commands.resolve(catalog, self.light_path, text)
+            return (self._validate(catalog, match.text, [match.proposal], satellite, language, (), match)
+                    if match else None)
         combo = studio_combo.parse(text)
         if combo:
             return await self._combo_plan(text, combo, language, satellite)
@@ -843,7 +891,7 @@ class ConversationCoordinator:
                      for room in rooms)
         if not plans or any(p is None for p in plans):
             return rejected
-        result = self._assemble_batch(plans, None, scope, rejected)
+        result = self._assemble_batch(plans, None, scope, rejected, lang)
         if result.kind == "action":
             result._command, result._verified_reply, result._unverified_reply = inventory.response(
                 selected if kind == "lights" else (), rooms, self.state, lang, request.action)
@@ -856,36 +904,55 @@ class ConversationCoordinator:
 
 
     async def _compound(self, text, language, satellite, scope, listing=None):
+        lang = speech_language(language)
         request = inventory.parse(text, language)
-        if request:
+        if request and not batch.has_next_command(text, language):
             return await self._inventory_plan(request, language, satellite, scope, listing)
-        if (language or "").lower().replace("_", "-").split("-")[0] != "it":
-            return None
-        combo = studio_combo.parse(text)
-        if combo:
-            return await self._combo_plan(text, combo, language, satellite)
+        if lang == "it":
+            combo = studio_combo.parse(text)
+            if combo:
+                return await self._combo_plan(text, combo, language, satellite)
         parts = batch.split(text, language)
         if parts is None:
+            if request:
+                return Plan("clarify", "Please repeat the commands separately." if lang == "en"
+                            else "Puoi ripetere i comandi separatamente?", issues=["incomplete-batch"])
+            if lang == "en":
+                return await self._english_setting(text, language, satellite, scope)
             return None
-        if "," in text:
+        if lang == "it" and "," in text:
             # ASR may insert a pause inside a two-word room name.
             choice = self._room_question(self._catalog(), text, language, satellite)
             if choice:
                 return choice
-        rejected = Plan("clarify", "Non ho capito tutti i comandi. Puoi ripeterli separatamente?",
+        rejected = Plan("clarify", "Could you repeat the commands separately?" if lang == "en" else
+                        "Non ho capito tutti i comandi. Puoi ripeterli separatamente?",
                         issues=["incomplete-batch"], source="batch")
         if not parts:
             return rejected
+        # Only a final, independently authorized read may follow validated writes.
+        reading = recognize_home_extra(parts[-1], language, self.state)
+        if reading and reading.kind in ("sensor", "status"):
+            if reading.kind == "sensor" and not home_extra_exposed(self.state, reading):
+                return rejected
+            parts = parts[:-1]
+        else:
+            reading = None
         expanded, expected = batch.shared_room(parts)
         items = [await self._batch_item(part, language, satellite, scope) for part in expanded]
-        return self._assemble_batch(items, expected, scope, rejected)
+        result = self._assemble_batch(items, expected, scope, rejected, lang)
+        if reading and result.kind == "action":
+            result._following_read = reading
+            result.text += (" Then read the requested status." if lang == "en"
+                            else " Poi leggi lo stato richiesto.")
+        return result
 
-    def _assemble_batch(self, items, expected, scope, rejected):
+    def _assemble_batch(self, items, expected, scope, rejected, lang="it"):
         plans, labels, used = [], [], set()
         for index, plan in enumerate(items):
             if not plan or plan.kind != "action" or len(plan.calls) != 1 or len(plan.targets) != 1:
                 return rejected
-            label = batch.describe(plan)
+            label = batch.describe(plan, lang)
             target = plan._direct_light.light if plan._direct_light else plan.targets[0]
             if expected and target != expected[index]:
                 return rejected
@@ -903,8 +970,8 @@ class ConversationCoordinator:
             plans.append(plan)
         if not self._current(scope[0]):
             return _clarification_conflict()
-        summary = batch.joined(labels)
-        result = Plan("action", f"Simulazione. {summary.capitalize()}.",
+        summary = batch.joined(labels, lang)
+        result = Plan("action", ("Preview. " if lang == "en" else "Simulazione. ") + summary.capitalize() + ".",
                       calls=[p.calls[0] for p in plans],
                       targets=tuple(p.targets[0] for p in plans),
                       command=summary, source="batch-run")
@@ -1073,12 +1140,17 @@ class ConversationCoordinator:
                     match = heating.heating_match(catalog, text, language)
                 if not match:
                     match = self.light_path.recognize(catalog, light_text, language,
-                                                      last_targets=references, bindings_only=not full_grammar)
+                                                      last_targets=references, bindings_only=not full_grammar,
+                                                      allow_fan=bool(config and config.tools.kind == "chatgpt"))
                 if not match and full_grammar and config and not answering:
                     question = self.light_path.clarification(catalog, text, language)
                     if question:
                         return Plan("clarify", question, issues=["unrecognized-words:alluce"],
                                     pending_text=text, source="light-clarification")
+        if (not match and not references and not answering and heating.SETPOINT in tools
+                and config and config.tools.kind != "gemma" and italian
+                and re.match(r"(?:imposta|porta|metti) (?:il )?(?:termostato|riscaldamento) ", text, re.I)):
+            match = recognize_temperature(catalog, text, language)
         if not match and not references and config and config.tools.kind == "gemma":
             reconstructed = answering or bool(
                 session.history and session.history[-1].kind == "clarification-answer")
@@ -1108,10 +1180,12 @@ class ConversationCoordinator:
                 return Plan("reply", redact_content(response), source="provider")
             response = redact_content(response)
             if any(name == light_levels.SCRIPT for name, _ in proposed):
-                return Plan("clarify", "Indica una luce e una percentuale.", issues=["invalid-light-level"])
+                return Plan("clarify", "Which dimmable light and percentage?" if english else
+                            "Indica una luce e una percentuale.", issues=["invalid-light-level"])
             if any(name in (studio_white.SCRIPT, studio_palette.SCRIPT, studio_combo.SCRIPT)
                    for name, _ in proposed):
-                return Plan("clarify", "Per quale luce e quale colore?", issues=["invalid-studio-color"])
+                return Plan("clarify", "Which light and color?" if english else
+                            "Per quale luce e quale colore?", issues=["invalid-studio-color"])
         if self.state.tools is not tools or (rebuilding and rebuilding.is_set()):
             return Plan("error", "La configurazione è cambiata. Riprova.",
                         issues=["configuration-changed"])
@@ -1124,7 +1198,8 @@ class ConversationCoordinator:
                             pending_text=effective)
             base = clarification_base(effective)
             if base:
-                return Plan("clarify", "Quale dispositivo vuoi controllare?",
+                return Plan("clarify", "Which device do you want to control?" if english else
+                            "Quale dispositivo vuoi controllare?",
                             issues=["no-tool-match"], pending_text=effective)
             return Plan("reply", response or "Non ho capito.")
         plan = self._validate(catalog, effective, proposed, satellite, language, references, match)
@@ -1155,15 +1230,21 @@ class ConversationCoordinator:
             calls, issues = validate_proposals(catalog, effective, proposed, satellite,
                                                interpreted_hs=interpreted_hs)
         if issues or not calls:
+            english = speech_language(language) == "en"
             if "negated-or-conditional" in issues:
-                return Plan("reply", "Puoi formulare un comando esplicito?", issues=issues)
+                return Plan("reply", "No action taken." if english else
+                            "Puoi formulare un comando esplicito?", issues=issues)
             if references:
-                return Plan("clarify", "Puoi ripetere il comando completo?", issues=issues)
-            question = "Puoi precisare il dispositivo o il comando?"
+                return Plan("clarify", "Could you repeat the full command?" if english else
+                            "Puoi ripetere il comando completo?", issues=issues)
+            question = ("Could you specify the device or action?" if english else
+                        "Puoi precisare il dispositivo o il comando?")
             if "missing-target" in issues:
-                question = "A quale stanza o dispositivo ti riferisci?"
+                question = ("Which room or device did you mean?" if english else
+                            "A quale stanza o dispositivo ti riferisci?")
             elif "target-granularity" in issues:
-                question = "Quale dispositivo della stanza intendi?"
+                question = ("Which device in the room did you mean?" if english else
+                            "Quale dispositivo della stanza intendi?")
             return Plan("clarify", question, calls, issues,
                         pending_text=effective if clarification_base(effective) else None)
         targets = []
@@ -1736,7 +1817,13 @@ class ConversationCoordinator:
                         vault.discard(conversation_id, turn_id)
                     return question
             elif not doubt:
-                extra = recognize_home_extra(text, language)
+                text = self._script_request(text, language)
+                if text is None:
+                    if vault:
+                        vault.discard(conversation_id, previous_audio, turn_id if bound else None)
+                    session.abandon_pending()
+                    return Plan("clarify", "Quale dispositivo intendi?", issues=["ambiguous-target"])
+                extra = recognize_home_extra(text, language, self.state)
             if extra:
                 if vault:
                     vault.discard(conversation_id, previous_audio, turn_id if bound else None)
@@ -1893,10 +1980,19 @@ class ConversationCoordinator:
                 if bound and not retain_audio:
                     vault.discard(conversation_id, turn_id)
             if plan.kind == "action" and not dry_run:
+                if getattr(plan, "_following_read", None) and (
+                        expected_action is not None or expected_revision is not None):
+                    return Plan("error", "Il comando risolto è cambiato. Ripeti l'anteprima.",
+                                issues=["approved-action-changed"])
                 async with self.dispatch_lock:
                     routes = getattr(plan, "_routes", (plan._direct_light,))
                     if plan.source == "batch-run":
                         try:
+                            read = getattr(plan, "_following_read", None)
+                            if read:
+                                check = await execute_home_extra(self.state, read)
+                                if check.issue:
+                                    raise ServiceDispatchError("target-unavailable")
                             if hasattr(plan, "_inventory"):
                                 category, lang, selected = plan._inventory
                                 if selected:
@@ -2010,7 +2106,19 @@ class ConversationCoordinator:
                         if "partial-availability" in plan.issues:
                             plan.text += " Alcune luci risultavano non disponibili."
                 if plan.source == "batch-run" and plan.results:
-                    plan.text = await batch.outcome(self.state.hass, plan)
+                    plan.text = await batch.outcome(self.state.hass, plan, lang)
+                    read = getattr(plan, "_following_read", None)
+                    if read and plan.kind == "accepted" and not flight.abandoned:
+                        plan._action_reply = plan.text
+                        if self._current(snapshot):
+                            report = await self._home_extra(read, snapshot, False, session=session, scope=scope)
+                            plan.text += " " + report.text
+                            plan.issues.extend(report.issues)
+                            if getattr(report, "_listen_for_followup", False):
+                                plan._listen_for_followup = True
+                        else:
+                            plan.issues.append("configuration-changed")
+                            plan.text += " Read unavailable." if lang == "en" else " Lettura non disponibile."
                     if getattr(plan, "_unknown", ()):
                         plan.text += status_queries.warning(plan._unknown, plan._inventory[1])
             session.pending_rooms = None
@@ -2061,7 +2169,7 @@ class ConversationCoordinator:
                     outcome = "partial-unknown" if outcome == "service-error" else "partial-dispatch"
                 elif plan.kind == "accepted" and "partial-availability" in plan.issues:
                     outcome = "partial-availability"
-            session.record(text, plan.text, history_kind,
+            session.record(text, getattr(plan, "_action_reply", plan.text), history_kind,
                            plan.targets if successful else (), actions,
                            command=plan._command if successful or plan.results or outcome else "", outcome=outcome)
             if corrected_current and session.history:

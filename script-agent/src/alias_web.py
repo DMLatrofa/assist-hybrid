@@ -290,7 +290,8 @@ def install(app, state, apply_candidate):
                 allowed = {m for m in members if m in state.hass_info.entities}
             targets = set(plan.targets)
             # One script call for a logical group, never one call per member.
-            valid = (plan.kind == "action" and len(plan.calls) == 1 and targets and
+            valid = (plan.kind == "action" and not getattr(plan, "_following_read", None)
+                     and len(plan.calls) == 1 and targets and
                      (targets == allowed or (members and targets == set(members))))
             if not valid:
                 return error("The command does not resolve uniquely to the expected target.", 409)

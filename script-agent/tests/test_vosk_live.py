@@ -41,6 +41,11 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         return await ConversationCoordinator(self.state).handle(
             "house", text, "it", turn_id=self.turn, audio_token=self.turn, dry_run=True)
 
+    async def test_rephrasing_cannot_override_the_bound_transcript(self):
+        self.assertEqual(await self.hear(), self.command)
+        plan = await self.plan("Puoi spegnere studio?")
+        self.assertEqual((plan.kind, plan.issues), ("clarify", ["stt-disagreement"]))
+
     async def test_vosk_and_parakeet_overlap_and_dispatch_only_verified_lamp(self):
         started = asyncio.Event()
         async def predict(audio):

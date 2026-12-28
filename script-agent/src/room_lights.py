@@ -122,6 +122,10 @@ def _check_name(state, area, name, catalog):
         raise ValueError(f"“{name}” matches another name in Home Assistant.")
     # Never mask a qualified request such as "scrivania in studio". Keep
     # approved compound room names (e.g. Studio Hobby) as complete names.
+    # A complete ordinal area alias ("second study") may contain another
+    # area's name. Do not waive collisions with entities or user shortcuts.
+    ordinal = (catalog.get(room) == {area}
+               and room[0] in {"second", "third", "secondo", "seconda", "terzo", "terza"})
     if name not in _DEFAULTS.get(area, (None, []))[1]:
         for start in range(len(room)):
             for end in range(start + 1, len(room) + 1):
@@ -129,11 +133,18 @@ def _check_name(state, area, name, catalog):
                 if part == room:
                     continue
                 label = " ".join(part)
-                if (set(catalog.get(part, ())) - {area} or label in _MAIN_LIGHTS
-                        or label in _DEFAULTS["luce_fuori"][1]
-                        or any(other != area and isinstance(entry, dict)
+                ids = catalog.get(part, set())
+                shortcut = any(other != area and isinstance(entry, dict)
                                and isinstance(entry.get("aliases"), list) and label in entry["aliases"]
-                               for other, entry in _entries(state).items())):
+                               for other, entry in _entries(state).items())
+                builtin = _MAIN_LIGHTS.get(label)
+                outside = label in _DEFAULTS["luce_fuori"][1]
+                if ordinal and start == 1 and end == len(room):
+                    if (len(ids) == 1 and next(iter(ids)) in state.hass_info.areas
+                            and not shortcut and not outside
+                            and (not builtin or builtin[2] in ids and builtin[3] not in _SECONDARY)):
+                        continue
+                if ids - {area} or builtin or outside or shortcut:
                     raise ValueError(f"“{name}” contains an existing name, “{label}”.")
 
 
@@ -184,6 +195,10 @@ def match(state, text, *, exact_name=None):
     verb = parts[0]
     phrase = parts[1:]
     location = locative_light_room(phrase)
+    noun = phrase[1:] if phrase[0] == "la" else phrase
+    if (not location and len(noun) > 2 and noun[0] == "luce"
+            and noun[1] in {"del", "della", "dello", "di"} and " ".join(noun[2:]) not in _MAIN_LIGHTS):
+        location = tuple(noun[2:])
     name = " ".join(location or (phrase[1:] if phrase[0] in _ARTICLES else phrase))
     hits = list(automatic.get(name, ()))
     for area, entry in entries.items():

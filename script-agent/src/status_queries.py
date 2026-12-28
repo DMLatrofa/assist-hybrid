@@ -25,28 +25,53 @@ def warning(unknown, lang):
     return (" I can't verify " if lang == "en" else " Non riesco a verificare ") + _join(unknown, lang == "en") + "."
 
 
+_ITALIAN_RADIATORS = r"(?:termosifoni|radiatori|caloriferi)"
+_ENGLISH_ON = r"(?:(?:still|currently) )?(?:(?:turned|switched) )?on"
 _QUESTIONS = {
     "it": {
-        "lights": r"(?:che|quali) (?:sono le )?luci (?:sono |ho |ci sono )?accese",
-        "radiators": r"(?:che|quali) (?:sono i )?(?:termosifoni|radiatori|caloriferi) (?:sono |ho )?accesi",
-        "heating": r"(?:che|quali) (?:termosifoni|radiatori|caloriferi) (?:stanno scaldando|scaldano)",
+        "lights": r"(?:che|quali) (?:sono le )?luci (?:sono |ho |ci sono )?(?:ancora )?accese",
+        "radiators": (
+            rf"(?:che|quali) (?:sono i )?{_ITALIAN_RADIATORS} (?:sono |ho )?(?:ancora )?accesi|"
+            r"in quali stanze (?:[eè] (?:ancora )?acceso il riscaldamento|"
+            r"il riscaldamento [eè] (?:ancora )?acceso)"
+        ),
+        "heating": rf"(?:che|quali) {_ITALIAN_RADIATORS} (?:stanno (?:ancora )?scaldando|scaldano)",
     },
     "en": {
-        "lights": r"(?:what|which) lights are (?:turned |switched )?on",
-        "radiators": r"(?:what|which) radiators are (?:turned |switched )?on",
-        "heating": r"(?:what|which) radiators are (?:currently )?heating",
+        "lights": rf"(?:what|which) lights are {_ENGLISH_ON}",
+        "radiators": (rf"(?:what|which) (?:radiators are {_ENGLISH_ON}|"
+                      rf"rooms have (?:the )?heating {_ENGLISH_ON})"),
+        "heating": r"(?:what|which) radiators are (?:(?:currently|still) )?heating",
     },
+}
+_READ_PREFIX = {
+    "it": re.compile(
+        r"^(?:per favore,? )?(?:(?:mi (?:dici|sai dire|controlli)|dimmi|controlla|verifica|"
+        r"(?:puoi|potresti) (?:dirmi|controllare|verificare)|"
+        r"(?:sai|sapresti) dirmi|vorrei sapere),? (?:per favore,? )?)?"
+    ),
+    "en": re.compile(
+        r"^(?:please,? )?(?:(?:(?:can|could|would) you (?:please )?)?(?:tell me|show me|check),? |"
+        r"i(?:'d| would) like to know )?"
+    ),
+}
+_READ_SUFFIX = {
+    "it": re.compile(r"(?:,? (?:adesso|ora|in casa|in questo momento))?(?:,? per favore)?$"),
+    "en": re.compile(r"(?:,? (?:now|right now|at home))?(?:,? please)?$"),
 }
 
 
+def read_question_body(text, lang):
+    """Strip courtesy and timing phrases from complete read questions."""
+    text = " ".join(text.casefold().replace("’", "'").split()).rstrip("?!.").rstrip()
+    if lang in _READ_PREFIX:
+        text = _READ_PREFIX[lang].sub("", text)
+        text = _READ_SUFFIX[lang].sub("", text)
+    return text
+
+
 def question(text, lang):
-    text = re.sub(r"[?!.]+$", "", text.casefold())
-    if lang == "it":
-        text = re.sub(r"^(?:mi dici|dimmi|puoi dirmi|sai dirmi|vorrei sapere) ", "", text)
-        text = re.sub(r",? (?:adesso|ora|in casa|per favore|in questo momento)$", "", text)
-    elif lang == "en":
-        text = re.sub(r"^(?:tell me|can you tell me) ", "", text)
-        text = re.sub(r" (?:right now|at home|please)$", "", text)
+    text = read_question_body(text, lang)
     return next((kind for kind, pattern in _QUESTIONS.get(lang, {}).items()
                  if re.fullmatch(pattern, text)), None)
 

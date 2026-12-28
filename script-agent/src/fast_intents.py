@@ -224,7 +224,7 @@ class LightFastPath:
         self._group_routes = group_routes
         self._snapshot = snapshot
 
-    def recognize(self, state, text, language, last_targets=(), *, bindings_only=False):
+    def recognize(self, state, text, language, last_targets=(), *, bindings_only=False, allow_fan=False):
         """Return at most one proposal for independent validation, or abstain."""
         if Intents is None or (language or "").lower().replace("_", "-").split("-")[0] != "it":
             return None
@@ -250,7 +250,8 @@ class LightFastPath:
         if has_named_device_routes(state):
             named, named_route = named_device_request(state, clean, catalog_aliases(state), words)
             if named:
-                if not named_route or (bindings_only and not named_route.target.startswith("light.")):
+                if not named_route or (bindings_only and not named_route.target.startswith("light.")
+                        and not (allow_fan and named_route.target == "switch.ventola_bagno")):
                     return None
                 return FastMatch(text, named_route.proposal, named_route.target)
         if bindings_only:

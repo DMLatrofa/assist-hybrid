@@ -1,4 +1,4 @@
-"""Local Italian routes for exposed room sensors, shopping and the kitchen LED."""
+"""Local routes for exposed room sensors, shopping and the kitchen LED."""
 from script_bindings import BINDINGS, SECOND
 
 import asyncio
@@ -22,31 +22,41 @@ SHOPPING_ENTITY = "todo.lista_della_spesa"
 class SensorRoute:
     area: str
     where: str
+    where_en: str
     device_class: str
 
 
 _ROOMS = (
-    ("studio", BINDINGS["office_sensor"], "nello Studio", ("studio",)),
-    (SECOND.replace(" ", "_"), BINDINGS["second_sensor"], "nello " + SECOND.title(), (SECOND,)),
-    ("soggiorno", "termometro_salone", "in soggiorno", ("soggiorno", "salone", "sala")),
-    ("bagno", "termometro_bagno", "in bagno", ("bagno",)),
-    ("camera_da_letto", "termostato_camera_da_letto", "in camera da letto",
-     ("camera", "camera da letto")),
+    ("studio", BINDINGS["office_sensor"], "nello Studio", "in the study", ("studio", "study", "office")),
+    (SECOND.replace(" ", "_"), BINDINGS["second_sensor"], "nello " + SECOND.title(), "in the second study",
+     (SECOND, "secondo studio", "second study", "second office")),
+    ("soggiorno", "termometro_salone", "in soggiorno", "in the living room",
+     ("soggiorno", "salone", "sala", "living room")),
+    ("bagno", "termometro_bagno", "in bagno", "in the bathroom", ("bagno", "bathroom")),
+    ("camera_da_letto", "termostato_camera_da_letto", "in camera da letto", "in the bedroom",
+     ("camera", "camera da letto", "bedroom")),
 )
 _SENSORS = {}
 _ROOM_SENSOR = {}
-for _area, _device, _where, _names in _ROOMS:
+for _area, _device, _where, _where_en, _names in _ROOMS:
     for _measure in ("temperature", "humidity"):
         _target = f"sensor.{_device}_{_measure}"
-        _SENSORS[_target] = SensorRoute(_area, _where, _measure)
-        for _name in _names:
-            _ROOM_SENSOR[_measure, _name] = _target
+        _SENSORS[_target] = SensorRoute(_area, _where, _where_en, _measure)
+        _ROOM_SENSOR[_measure, _area] = _target
 
 _LIST = r"lista (?:della |di )?spesa"
 _LIST_MENTION = re.compile(
     rf"\b(?:{_LIST}|lista per la spesa|elenco della spesa|shopping list|grocery list)\b"
 )
-_ROOM_LINK = re.compile(r"^(?:(?:in|nel|nello|nella|a|al|allo|alla|di|del|dello|della) |dell')")
+_ROOM_LINK = {
+    "it": re.compile(r"^(?:(?:in|a|di) (?:(?:il|lo|la) |l')?|"
+                     r"(?:nel|nello|nella|al|allo|alla|del|dello|della) |(?:nell|all|dell)')"),
+    "en": re.compile(r"^(?:(?:in|on|at|of|from) )?(?:the )?"),
+}
+_ROOM_CLAUSES = re.compile(
+    r"[,;:.!?]|\b(?:and|or|but|then|before|after|when|while|if|unless|"
+    r"e|ed|o|oppure|ma|poi|quindi|prima|dopo|quando|mentre|se)\b"
+)
 _TIME_INTRO = (
     r"(?:(?:ora|adesso|scusa|ehi),? )?"
     r"(?:(?:mi dici|mi sai dire|puoi dirmi|sapresti dirmi|dimmi|sai|vorrei sapere) )?"
@@ -82,16 +92,21 @@ _CLOCK_QUESTIONS = {"clock": _CLOCK, "date": _DATE, "weekday": _WEEKDAY, "date_t
 _WEEKDAYS = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
 _MONTHS = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
            "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre")
+_ITALIAN_VALUE = r"(?:(?:qual [eè]|quant'[eè]|quanto [eè]|a quanto (?:sta|[eè])) )?"
+_ENGLISH_VALUE = r"(?:(?:what is|what's) )?(?:the )?"
 _SENSOR_QUESTIONS = {
-    "temperature": re.compile(
-        r"(?:(?:mi dici |dimmi )?quanti gradi(?: (?:ci sono|fa|ci sono adesso))?|"
-        r"(?:qual è|qual e|quant'è|quanto è|dimmi|mi dici|vorrei sapere) la temperatura|"
-        r"(?:che temperatura(?: c'è| fa)?|temperatura))(?: (?P<room>.+))?"
-    ),
-    "humidity": re.compile(
-        r"(?:(?:qual è|qual e|quant'è|quanto è|dimmi|mi dici|vorrei sapere) l'umidit[àa]|"
-        r"(?:che umidit[àa](?: c'è)?|umidit[àa]))(?: (?P<room>.+))?"
-    ),
+    "it": {
+        "temperature": (
+            r"quanti gradi(?: (?:ci sono|fa)(?: (?:adesso|ora))?)?|"
+            r"che temperatura(?: c'[eè]| fa)?|"
+            rf"{_ITALIAN_VALUE}(?:la )?temperatura"
+        ),
+        "humidity": rf"che umidit[àa](?: c'[eè])?|{_ITALIAN_VALUE}(?:l')?umidit[àa]",
+    },
+    "en": {
+        "temperature": rf"{_ENGLISH_VALUE}temperature|how (?:warm|hot|cold) is it",
+        "humidity": rf"{_ENGLISH_VALUE}humidity|how humid is it",
+    },
 }
 _LED = re.compile(
     r"(?:(?P<direct>accendi|spegni)|"
@@ -157,7 +172,37 @@ def _item_name(text):
     return item if _valid_item(item) else None
 
 
-def recognize_home_extra(text, language):
+def _sensor_target(state, measure, name):
+    if not name:
+        return None
+    candidates = {area for area, _, _, _, names in _ROOMS if name in names}
+    info = getattr(state, "hass_info", None)
+    aliases = getattr(getattr(state, "overrides", None), "names", None)
+    for area, known in getattr(info, "areas", {}).items():
+        names = aliases.names_for("area", area, known.names) if aliases else known.names
+        if any(name == _clean(alias).casefold() for alias in names):
+            candidates.add(area)
+    if len(candidates) != 1:
+        return None
+    return _ROOM_SENSOR.get((measure, candidates.pop()))
+
+
+def _sensor_question(text, lang, state):
+    body = status_queries.read_question_body(text, lang)
+    for measure, pattern in _SENSOR_QUESTIONS.get(lang, {}).items():
+        match = re.fullmatch(rf"(?:{pattern})(?: (?P<room>.+))?", body)
+        if not match:
+            continue
+        room = match["room"] or ""
+        if _ROOM_CLAUSES.search(room):
+            return None
+        name = _ROOM_LINK[lang].sub("", room)
+        target = _sensor_target(state, measure, name)
+        return HomeExtra("sensor" if target else "unsupported", target or "", "en" if lang == "en" else "")
+    return None
+
+
+def recognize_home_extra(text, language, state=None):
     """Recognize a complete command and reserve shopping turns for local handling."""
     clean = _clean(text)
     phrase = clean.casefold()
@@ -167,10 +212,10 @@ def recognize_home_extra(text, language):
         return HomeExtra("status", "", f"{lang}/{status}")
     privacy_text = "".join(char for char in phrase if unicodedata.category(char) != "Cf")
     shopping = bool(_LIST_MENTION.search(re.sub(r"[^\w]+", " ", privacy_text)))
-    if (language or "").lower().replace("_", "-").split("-")[0] != "it":
-        return HomeExtra("unsupported", SHOPPING_ENTITY) if shopping else None
     if any(unicodedata.category(char).startswith("C") and char != "\t" for char in text):
         return HomeExtra("unsupported", SHOPPING_ENTITY) if shopping else None
+    if lang != "it":
+        return HomeExtra("unsupported", SHOPPING_ENTITY) if shopping else _sensor_question(phrase, lang, state)
     body = re.sub(r"^per favore,? |,? per favore(?=[.!?]?$)", "", clean, flags=re.I)
     question = body.endswith("?")
     body = re.sub(r"[.!?]$", "", body)
@@ -196,13 +241,7 @@ def recognize_home_extra(text, language):
         verb = led["direct"] or led["polite"] or led["infinitive"]
         return HomeExtra("led", LED_ENTITY, "on" if verb.startswith("accend") else "off")
 
-    for measure, pattern in _SENSOR_QUESTIONS.items():
-        match = pattern.fullmatch(phrase)
-        if match:
-            name = _ROOM_LINK.sub("", match["room"] or "")
-            target = _ROOM_SENSOR.get((measure, name))
-            return HomeExtra("sensor", target) if target else HomeExtra("unsupported", "")
-    return None
+    return _sensor_question(phrase, lang, state)
 
 
 def home_extra_exposed(state, request):
@@ -270,7 +309,7 @@ async def _led_confirmed(hass, expected):
     return False
 
 
-def _measurement(row, sensor):
+def _measurement(row, sensor, lang):
     attrs = row.get("attributes")
     value = row.get("state")
     if (not isinstance(attrs, dict) or attrs.get("device_class") != sensor.device_class
@@ -286,8 +325,11 @@ def _measurement(row, sensor):
         if unit not in ("°C", "°F"):
             return None
         label = "La temperatura"
-    value = format(number.normalize() if number else Decimal(0), "f").replace(".", ",")
-    return f"{label} {sensor.where} è {value} {_SENSOR_UNITS[unit]}."
+    value = format(number.normalize() if number else Decimal(0), "f")
+    if lang == "en":
+        units = {"°C": "degrees Celsius", "°F": "degrees Fahrenheit", "%": "percent"}
+        return f"The {sensor.device_class} {sensor.where_en} is {value} {units[unit]}."
+    return f"{label} {sensor.where} è {value.replace('.', ',')} {_SENSOR_UNITS[unit]}."
 
 
 async def _pending_items(hass, entity=SHOPPING_ENTITY):
@@ -326,7 +368,8 @@ def _failure(request, issue):
     elif request.target == LED_ENTITY:
         text = "Non posso confermare il comando per il LED cucina."
     else:
-        text = "Il sensore richiesto non è disponibile."
+        text = ("The requested sensor is unavailable." if request.value == "en"
+                else "Il sensore richiesto non è disponibile.")
     return HomeExtraResult(text, issue)
 
 
@@ -381,15 +424,19 @@ async def execute_home_extra(state, request, *, dry_run=False, can_send=None):
             what = "l’ora" if request.kind == "clock" else "la data"
             return HomeExtraResult(f"Non riesco a leggere {what} di Home Assistant.", "clock-unavailable")
     if request.kind == "unsupported":
-        text = ("Dimmi se vuoi leggere la lista della spesa, aggiungere una voce o spuntarne una."
-                if request.target == SHOPPING_ENTITY else
-                "Per quale stanza vuoi leggere la temperatura o l’umidità?")
+        if request.target == SHOPPING_ENTITY:
+            text = "Dimmi se vuoi leggere la lista della spesa, aggiungere una voce o spuntarne una."
+        elif request.value == "en":
+            text = "Which room should I check for temperature or humidity?"
+        else:
+            text = "Per quale stanza vuoi leggere la temperatura o l’umidità?"
         return HomeExtraResult(text, "unsupported-home-extra")
     if not home_extra_exposed(state, request):
         return _failure(request, "target-unavailable")
     if dry_run:
         previews = {
-            "sensor": "Simulazione della lettura del sensore.",
+            "sensor": ("Sensor reading preview." if request.value == "en"
+                       else "Simulazione della lettura del sensore."),
             "led": "Simulazione del comando per il LED cucina.",
             "shopping_list": "Simulazione della lettura della lista della spesa.",
             "shopping_add": "Simulazione dell’aggiunta alla lista della spesa.",
@@ -406,7 +453,7 @@ async def execute_home_extra(state, request, *, dry_run=False, can_send=None):
         if row.get("state") in (None, "unknown", "unavailable"):
             return _failure(request, "target-unavailable")
         if request.kind == "sensor":
-            text = _measurement(row, _SENSORS[request.target])
+            text = _measurement(row, _SENSORS[request.target], request.value)
             return HomeExtraResult(text) if text else _failure(request, "target-unavailable")
         if request.kind == "led":
             if _led_state(row) is None:
