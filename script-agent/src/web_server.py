@@ -19,7 +19,7 @@ import benchmark
 from action_validation import DirectLight
 from alias_admin import apply_candidate as _apply_candidate
 import overrides
-from providers import (ProviderConfig, OpenAIProvider, ProviderError, TerminalReply,
+from providers import (LUNA_MODEL, ProviderConfig, OpenAIProvider, ProviderError, TerminalReply,
                        protect_secrets, redact_content)
 from benchmark import Fixture
 from const import AppState
@@ -505,6 +505,7 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
             speech_languages=sorted(getattr(getattr(state, "stt_runtime", None), "languages", ())),
             provider_enabled=hasattr(state, "provider_path"),
             chatgpt_enabled=plan is not None,
+            default_chatgpt_model=LUNA_MODEL,
             remote_model=isinstance(state.recognizer, __import__("providers").ToolAdapter),
             context_mode="fixed" if state.recognizer.n_ctx is not None else "automatic",
             max_tokens_source=(

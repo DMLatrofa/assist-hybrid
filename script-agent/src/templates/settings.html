@@ -299,6 +299,7 @@ effective runtime configuration.</p>
         f.kind.onchange = f.protocol.onchange = updateSpeech;
         updateSpeech();
       } else if (planEnabled) {
+        const defaultModel = {{ default_chatgpt_model | default('') | tojson }};
         f.kind.add(new Option("ChatGPT plan", "chatgpt"));
         f.kind.value = values.kind || "none";
         const model = document.createElement("select");
@@ -317,10 +318,13 @@ effective runtime configuration.</p>
           }
         }
         function refresh() {
-          const slug = model.value || (values.kind === "chatgpt" && values.model) || "auto";
-          model.replaceChildren(new Option("Automatic · first available model", "auto"));
+          const slug = model.value || (values.kind === "chatgpt" && values.model) || defaultModel;
+          model.replaceChildren(new Option("Automatic · first visible model", "auto"));
           for (const m of planModels) model.add(new Option(m.name, m.slug));
-          if (slug !== "auto" && !planModels.some(m => m.slug === slug)) model.add(new Option(slug + " (unavailable)", slug));
+          if (slug !== "auto" && !planModels.some(m => m.slug === slug)) {
+            const name = slug === defaultModel ? "GPT-6 Luna" : slug;
+            model.add(new Option(name + " (unavailable)", slug));
+          }
           model.value = slug;
           updatePlan();
         }

@@ -18,7 +18,7 @@ import uuid
 import httpx
 import jwt
 
-from providers import OpenAIProvider, ProviderError
+from providers import LUNA_MODEL, OpenAIProvider, ProviderError
 
 AUTH = "https://auth.openai.com"
 API = "https://api.openai.com/v1"
@@ -135,6 +135,8 @@ def responses_payload(payload):
             items.append(msg)
     body = dict(model=payload["model"], stream=True, store=False,
                 instructions=messages[0]["content"], input=items)
+    if body["model"] == LUNA_MODEL:
+        body["reasoning"] = {"effort": "low"}
     if payload.get("tools"):
         functions = [dict(t["function"], type="function", strict=False) for t in payload["tools"]]
         body["tools"] = [dict(type="namespace", name="home", description="Home Assistant actions",

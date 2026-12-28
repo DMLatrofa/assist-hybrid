@@ -4,7 +4,7 @@
 
 A local-first conversation agent for Home Assistant. Try it in English or Italian with a simulated home before connecting your own devices. **English and Italian use the same local speech stack** with a shared Parakeet model, language-specific Vosk checks and Wyoming fallback.
 
-**Cloud options in this checkout** · [Use a ChatGPT plan for conversation and script tools, and choose DeepSeek or OpenAI for speech](docs/CLOUD.md). The preview requires a local image build. Speech APIs use separate credentials.
+**Cloud options in this checkout** · New ChatGPT plan profiles select GPT-6 Luna with low reasoning effort. The preview requires a local image build. DeepSeek and OpenAI speech APIs use separate credentials. [ChatGPT and speech setup](docs/CLOUD.md).
 
 ## Start with the dashboard
 

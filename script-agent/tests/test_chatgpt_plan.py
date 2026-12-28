@@ -636,6 +636,31 @@ class PlanTests(unittest.TestCase):
             call()
         self.assertEqual(len(self.sent), count)
 
+    def test_new_chatgpt_profiles_use_luna_low_for_tools_and_conversation(self):
+        with patch.dict(os.environ, HYBRID_START_CHATGPT="true"):
+            config = ProviderConfig.parse(initial_providers())
+        self.finish(self.start())
+        tools = self.plan.provider(config.tools)
+        tools.reload([{"type": "function", "function": {"name": "light"}}])
+        tools.get_tool_calls_with_history("Turn on the light", "en", [])
+        tool_request = json.loads(self.sent[-1].content)
+        self.assertIn("tools", tool_request)
+        self.assertEqual(self.plan.provider(config.chat).chat("hello", []), "OK")
+        for body in [tool_request, json.loads(self.sent[-1].content)]:
+            self.assertEqual(body["model"], "gpt-6-luna")
+            self.assertEqual(body["reasoning"], {"effort": "low"})
+
+    def test_saved_chatgpt_choices_keep_their_own_reasoning_defaults(self):
+        self.finish(self.start())
+        self.plan.models()
+        with patch.dict(os.environ, HYBRID_START_CHATGPT="true"):
+            for model in ["auto", "one"]:
+                cfg = ProviderConfig.parse(dict(mode="hybrid", chat=dict(PLAN, model=model)))
+                self.assertEqual(self.plan.provider(cfg.chat).chat("hello", []), "OK")
+                body = json.loads(self.sent[-1].content)
+                self.assertEqual(body["model"], "one")
+                self.assertNotIn("reasoning", body)
+
     def test_local_mode_rejects_plan_and_keys_are_isolated(self):
         for data in [dict(chat=PLAN), dict(mode="hybrid", tools=dict(PLAN, endpoint=cp.API)),
                      dict(mode="hybrid", chat=dict(PLAN, api_key="key")),

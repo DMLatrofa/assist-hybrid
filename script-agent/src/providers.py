@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 
+LUNA_MODEL = "gpt-6-luna"
 _SECRETS = set()
 _STT_HOSTS = {"stt_openai": "https://api.openai.com/v1", "stt_deepseek": "https://api.deepseek.com/v1"}
 _DEEPSEEK_CHAT = {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
@@ -294,7 +295,7 @@ def wyoming_request_id(value):
 def initial_providers():
     """Only for a new deployment, before any provider settings exist."""
     if os.getenv("HYBRID_START_CHATGPT") == "true":
-        profile = {"kind": "chatgpt", "model": "auto"}
+        profile = {"kind": "chatgpt", "model": LUNA_MODEL}
         return {"mode": "hybrid", "tools": profile.copy(), "chat": profile.copy()}
     return {"mode": "local", "tools": {"kind": "gemma"}, "extended_history": True}
 
