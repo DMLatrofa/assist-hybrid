@@ -1,6 +1,6 @@
 # ChatGPT and speech APIs
 
-This preview requires a **build from this checkout**. The v1.1.1 prebuilt image predates the new settings. Local processing is still the default. Turning on a cloud provider changes which data leaves the home.
+Both the v1.2.0 CPU image and a local build support these settings. Local processing is the default. Turning on a cloud provider changes which data leaves the home.
 
 | Profile | Conversation | Script tools | Primary speech | After a failed clarification |
 | --- | --- | --- | --- | --- |
@@ -13,7 +13,7 @@ Each row is an example. Pick the providers independently. The [ChatGPT plan inte
 
 ## New installation on a small host
 
-1. Follow the [deployment guide](DEPLOYMENT.md) and run `./hybrid setup`. Choose **Build from this checkout**, **Start a new installation with ChatGPT instead of Gemma** and **Skip speech installation**. This skips the local model downloads. The image build still compiles llama.cpp. Existing provider profiles take precedence over first-start choices.
+1. Follow the [deployment guide](DEPLOYMENT.md) and run `./hybrid setup`. Select **Use the published CPU image** when available. Choose **Start a new installation with ChatGPT instead of Gemma** and **Skip speech installation** to skip local model downloads. Existing provider profiles take precedence over first-start choices.
 2. Under **Optional speech API keys**, enter one or both credentials. Leave an existing key blank to retain it. Save and run `./hybrid up`. Use a Home Assistant TTS provider for spoken replies.
 3. Open the dashboard using `http://127.0.0.1:15026/settings`. For a remote Docker host, first run `ssh -N -L 15026:127.0.0.1:15026 user@docker-host` on your computer. Adjust the ports if needed. The OAuth return address must use the numeric loopback address in the browser. Keep the dashboard private.
 4. Choose **Continue with ChatGPT** and authorize plan usage. The installation uses one account registration. Anyone using the enabled profiles can consume that account's quota. **Refresh models** fetches choices for that account. Review [usage and credit limits](https://chatgpt.com/settings/usage).
@@ -25,7 +25,7 @@ An explicit GPT-6 Luna selection uses low reasoning effort for ChatGPT plan requ
 
 ## Existing installations
 
-Back up settings before updating. Select the local build in setup and keep the existing speech installation for local recognition. In Settings, change only the roles you want to move. A mixed installation needs **Hybrid** mode. To avoid running the separate Whisper and Piper containers when switching to API speech, stop those services and choose **Skip speech installation** in setup. Confirm that your pipeline has another TTS provider first.
+Back up settings before updating. Rerun `./hybrid setup` to select the current published image or build locally. Keep the existing speech installation for local recognition. In Settings, change only the roles you want to move. A mixed installation needs **Hybrid** mode. To avoid running the separate Whisper and Piper containers when switching to API speech, stop those services and choose **Skip speech installation** in setup. Confirm that your pipeline has another TTS provider first.
 
 To return to local speech, select managed or external voice services, enable a language and choose **Switch to local Wyoming recognition**. This one-time request removes any speech API fallback and changes API-only mode to Hybrid. It preserves chat and tool choices. **Keep saved recognition engine and fallback** leaves API speech enabled if configured. Check both speech roles in Settings after startup.
 

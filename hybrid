@@ -80,12 +80,12 @@ case "${1:-}" in
     if [[ "$image" == "$published" || "$image" == "$published:"* || "$image" == "$published@"* ]]; then
       if ! docker image inspect "$image" >/dev/null 2>&1 && ! docker pull "$image"; then
         # Only the versioned tag has a matching release archive.
-        [[ "$image" == "$published:v1.1.1" ]] || exit 1
+        [[ "$image" == "$published:v1.2.0" ]] || exit 1
         echo 'Registry unavailable. Trying the verified GitHub release archive.'
         work=$(mktemp -d)
         (
           cd "$work"
-          base=https://github.com/DMLatrofa/assist-hybrid/releases/download/v1.1.1
+          base=https://github.com/DMLatrofa/assist-hybrid/releases/download/v1.2.0
           archive=assist-hybrid-linux-amd64.tar.gz
           curl --proto '=https' --proto-redir '=https' -fsSL "$base/SHA256SUMS" -o SHA256SUMS
           curl --proto '=https' --proto-redir '=https' -fsSL "$base/$archive" -o "$archive"

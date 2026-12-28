@@ -113,6 +113,31 @@ class SetupTests(unittest.TestCase):
         self.assertNotIn("example-primary", setup_web.page(self.root))
         self.assertNotIn("example-fallback", str(cfg))
 
+    def test_published_image_accepts_chatgpt_and_independent_speech_keys(self):
+        setup_web.save(self.root, dict(self.form, chatgpt="on", speech="text",
+                                      stt_openai="fixture-one", stt_deepseek="fixture-two"))
+        cfg = setup_web.settings(self.root)
+        self.assertEqual(cfg["SCRIPT_AGENT_CPU_IMAGE"], setup_web.IMAGE)
+        self.assertEqual(cfg["HYBRID_START_CHATGPT"], "true")
+        self.assertFalse(cfg["COMPOSE_PROFILES"])
+        credentials = self.root/".deployment/provider-credentials.json"
+        saved = credentials.read_bytes()
+        self.assertEqual(json.loads(saved)["stt_openai"]["api_key"], "fixture-one")
+        self.assertEqual(json.loads(saved)["stt_deepseek"]["api_key"], "fixture-two")
+        # Switch the first-start choice back to Gemma while keeping API keys.
+        setup_web.save(self.root, dict(self.form, token="", admin="", stt_openai="", stt_deepseek=""))
+        self.assertEqual(setup_web.settings(self.root)["HYBRID_START_CHATGPT"], "false")
+        self.assertEqual(credentials.read_bytes(), saved)
+        for key in ("fixture-one", "fixture-two"):
+            self.assertNotIn(key, setup_web.page(self.root))
+            self.assertNotIn(key, (self.root/"cpu.env").read_text())
+
+    def test_published_image_still_requires_matching_file_ownership(self):
+        with patch.object(setup_web.os, "getuid", return_value=1001):
+            with self.assertRaisesRegex(ValueError, "Build locally"):
+                setup_web.save(self.root, dict(self.form, chatgpt="on"))
+        self.assertFalse((self.root/".deployment").exists())
+
     def test_speech_key_whitespace_cannot_replace_a_working_credential(self):
         form = dict(self.form, image="build", stt_openai="saved", stt_deepseek="saved")
         setup_web.save(self.root, form)

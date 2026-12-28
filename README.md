@@ -4,7 +4,7 @@
 
 A local-first conversation agent for Home Assistant. Try it in English or Italian with a simulated home before connecting your own devices. **English and Italian use the same local speech stack** with a shared Parakeet model, language-specific Vosk checks and Wyoming fallback.
 
-**Cloud options in this checkout** · New ChatGPT plan profiles select GPT-6 Luna with low reasoning effort. The preview requires a local image build. DeepSeek and OpenAI speech APIs use separate credentials. [ChatGPT and speech setup](docs/CLOUD.md).
+**Choose how to run it.** Start with local Gemma or sign in with ChatGPT from the dashboard. Under **Settings → Provider profiles**, choose conversation and script tool calling independently. New ChatGPT profiles use GPT-6 Luna with low reasoning effort. You can keep voice recognition local or configure DeepSeek and OpenAI speech APIs with separate keys. [ChatGPT and speech setup](docs/CLOUD.md).
 
 New ChatGPT tool profiles use **Hybrid improved** by default. When the usual routing cannot resolve an eligible English or Italian home request, this policy can send ChatGPT your allowed devices, aliases and available actions. Hybrid validates each proposal locally. Review sharing or select **Standard** under [ChatGPT home catalog](docs/CLOUD.md#chatgpt-home-catalog).
 
@@ -14,7 +14,7 @@ On a Linux x86-64 Docker host, clone this repository and run `./hybrid setup`. O
 
 Hybrid reads supported devices, areas and aliases exposed to Assist. Use **My home** for exceptions such as extra names, exclusions and a preferred light in an ambiguous room. Preview the result without operating devices. One room can have a main light, a radiator and sensors with the same name. The [home profile guide](docs/HOME.md) walks through a complete example. A script-only installation can keep its existing routing.
 
-**Prebuilt image** · [v1.1.1 with SHA-256 checksum](https://github.com/DMLatrofa/assist-hybrid/releases/tag/v1.1.1) · `ghcr.io/dmlatrofa/assist-hybrid:v1.1.1`. The installer can use this image directly for UID and GID 1000. Other accounts build a matching image from source for access to private files.
+**Prebuilt image** · [v1.2.0 with SHA-256 checksum](https://github.com/DMLatrofa/assist-hybrid/releases/tag/v1.2.0) · `ghcr.io/dmlatrofa/assist-hybrid:v1.2.0`. The installer can use this image directly for UID and GID 1000. Other accounts build a matching image from source for access to private files.
 
 ## Try it without Home Assistant
 
@@ -27,7 +27,7 @@ docker compose -f compose.demo.yaml up --build --wait
 docker compose -f compose.demo.yaml exec -T demo cat /data/admin-token | python3 smoke.py
 ```
 
-To use the prebuilt archive, download both assets from the release, run `sha256sum -c SHA256SUMS` and `docker load -i assist-hybrid-linux-amd64.tar.gz`. Export `SCRIPT_AGENT_CPU_IMAGE=ghcr.io/dmlatrofa/assist-hybrid:v1.1.1` and replace `--build` above with `--no-build`.
+To use the prebuilt archive, download both assets from the release, run `sha256sum -c SHA256SUMS` and `docker load -i assist-hybrid-linux-amd64.tar.gz`. Export `SCRIPT_AGENT_CPU_IMAGE=ghcr.io/dmlatrofa/assist-hybrid:v1.2.0` and replace `--build` above with `--no-build`.
 
 Open [the demo](http://127.0.0.1:15006). Use any username and the password shown locally by `docker compose -f compose.demo.yaml exec -T demo cat /data/admin-token`. Choose **Test**, keep the language set to **en**, and try “What time is it?” or “Turn on the kitchen light”. The fixture clock reads 12:34. Try “Switch off the cooking area light” to check the second English alias on a fresh demo volume. The test only previews a command for a simulated bulb. The smoke test also checks Italian with language code `it`.
 
@@ -60,6 +60,7 @@ When a status answer lists active devices, Assist can listen for one more turn. 
 | Which radiators are on? → Turn off only the one in the study | Che termosifoni sono accesi? → Spegni solo quello dello studio |
 | Turn off all lights | Spegni tutte le luci |
 | Turn off the heating | Spegni il riscaldamento |
+| Turn on the light and heating in the study | Accendi luce e riscaldamento in studio |
 | Turn on heating everywhere | Accendi il riscaldamento in tutte le stanze |
 | Turn on heating in the study, bedroom, living room and hallway | Accendi il riscaldamento in studio, camera, salone e corridoio |
 | Turn off everything | Spegni tutto |
@@ -70,7 +71,7 @@ When a status answer lists active devices, Assist can listen for one more turn. 
 
 The everyday setup uses a Debian 13 VM on Proxmox with 6 x86-64 vCPUs and about 14 GB of shared RAM. Home Assistant OS runs in a separate VM. A desk-mounted ESP32 handles wake-word detection. The same assistant is available from the phone.
 
-- Local Gemma handles tool requests. Known commands can skip model inference.
+- Known commands can skip model inference. This installation uses ChatGPT with Luna Low for conversation and unresolved commands. The local Gemma profile remains available.
 - Parakeet transcribes English and Italian. Vosk provides a second reading for selected short commands. Wyoming Whisper handles fallback and Piper speaks the response.
 - Optional API providers can answer general questions or revisit a failed clarification. The local profile works without an API key.
 - A separate [Alexa skill](docs/ALEXA.md) can route Echo requests to the same assistant.

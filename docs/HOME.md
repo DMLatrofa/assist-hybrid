@@ -3,7 +3,7 @@
 ## Automatic setup
 
 1. Review **Assist exposure** in Home Assistant, including the actions of any exposed scripts. Give each device a clear name and assign rooms there. A newly exposed supported entity can become controllable on the next sync. Scripts can affect other devices. Expose only scripts that are safe to run by name without arguments.
-2. Enable **Assist discovery** during setup. Choose the v1.1.1 image or build locally. For a manually maintained CPU deployment use `HYBRID_DISCOVERY=true` with `HYBRID_START_RESTRICTED=false`. A mounted deployment without the environment variable can use an empty file named `assist-discovery.enabled` beside `providers.json`. An explicit environment value takes precedence.
+2. Enable **Assist discovery** during setup. Choose the v1.2.0 image or build locally. For a manually maintained CPU deployment use `HYBRID_DISCOVERY=true` with `HYBRID_START_RESTRICTED=false`. A mounted deployment without the environment variable can use an empty file named `assist-discovery.enabled` beside `providers.json`. An explicit environment value takes precedence.
 3. Open **My home**. Names, room shortcuts, groups and supported device types are derived from Home Assistant. Try “Turn off the office light” or “Spegni studio” in **Preview**. Preview reads the live catalog and can read state. It never sends a device action.
 4. Save an exception only when needed. Add a nickname, pick a main light for a room, or exclude a device from direct commands. **Use Home Assistant defaults** removes that exception. A custom name never grants exposure. Use **Exceptions only** to review saved changes.
 

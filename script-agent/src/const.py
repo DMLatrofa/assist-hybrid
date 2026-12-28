@@ -13,7 +13,7 @@ from tool_mapping import HomeGeometry
 BASE_DIR = Path(__file__).parent
 APP_NAME = "Script Agent"
 APP_SLUG = "script-agent"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.2.0"
 
 if TYPE_CHECKING:
     from gemma4_recognizer import Gemma4Recognizer

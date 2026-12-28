@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parent
 ROLES = ("chat", "chat_fallback", "tools", "stt_primary", "stt_fallback")
 STT_HOSTS = {"openai": "https://api.openai.com/v1", "deepseek": "https://api.deepseek.com/v1"}
-IMAGE = "ghcr.io/dmlatrofa/assist-hybrid:v1.1.1"
+IMAGE = "ghcr.io/dmlatrofa/assist-hybrid:v1.2.0"
 MIN_ADMIN_LENGTH = 32
 
 
@@ -123,8 +123,6 @@ def save(root, form):
     discovery = form.get("discovery") == "on"
     prebuilt = form.get("image") == "prebuilt"
     plan = form.get("chatgpt") == "on"
-    if prebuilt and (plan or any("stt_" + name in values for name in STT_HOSTS)):
-        raise ValueError("Choose Build from this checkout for ChatGPT and speech provider keys.")
     cfg["HYBRID_START_CHATGPT"] = str(plan).lower()
     if prebuilt and (uid, gid) != (1000, 1000):
         raise ValueError("Build locally to match the owner of the secret files.")
@@ -229,7 +227,7 @@ form:not(:has(option[value=managed]:checked)) .managed,form:not(:has(option[valu
              'multilingual Whisper model. Skipping speech installation keeps installed models.</p></section>')
     body += '<section><h2>Conversation and script tools</h2>'
     body += check("chatgpt", "Start a new installation with ChatGPT instead of Gemma", cfg.get("HYBRID_START_CHATGPT") == "true")
-    body += ('<p>Choose Build from this checkout. For a small host, skip speech installation and choose an STT API in Settings. '
+    body += ('<p>Both image options support ChatGPT. For a small host, skip speech installation and choose a speech API in Settings. '
              'Existing profiles are preserved.</p><p>New ChatGPT tool profiles use Hybrid improved. After sign-in, an eligible '
              'home request that the usual routing cannot resolve can send the allowed home catalog to ChatGPT. '
              'Choose Standard in dashboard Settings to disable sharing through this planner.</p></section>')
@@ -239,7 +237,7 @@ form:not(:has(option[value=managed]:checked)) .managed,form:not(:has(option[valu
     body += option("build","Build from this checkout",not published)+'</select><div class="pair">'
     body += field("dashboard","Local dashboard port",get("WEB_PORT"))+field("cpus","CPU limit",get("CPUS"))
     body += field("threads","Model threads",get("N_THREADS"))+field("memory","Memory limit (GiB)",get("MEMORY").rstrip("g"))+'</div></section>'
-    body += '<section><h2>Optional speech API keys</h2><p>Choose Build from this checkout. Save one or both keys here, then select the primary and fallback in dashboard Settings. Each key works only with its own speech provider. Blank fields keep saved keys.</p>'
+    body += '<section><h2>Optional speech API keys</h2><p>Save one or both keys here, then select the primary and fallback in dashboard Settings. Each key works only with its own speech provider. Blank fields keep saved keys.</p>'
     for name, title in (("openai", "OpenAI GPT-Transcribe"), ("deepseek", "DeepSeek ASR")):
         body += password("stt_"+name, title+" API key") + check("remove_stt_"+name, "Remove saved "+title+" key")
     body += '</section><details><summary>Advanced provider keys</summary><p>Leave both fields empty to keep a key. Match each URL to the provider in Settings. A matching role key takes priority over a speech provider key.</p>'
