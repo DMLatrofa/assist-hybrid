@@ -12,6 +12,27 @@ _IT = {"accendere": "accendi", "spegnere": "spegni", "attivare": "attiva",
        "disattivare": "disattiva", "impostare": "imposta", "mettere": "metti"}
 _NOUN = r"(?:light|lamp|heating|radiator|(?:extractor )?fan)"
 _LABEL = r"[a-z]+(?: [a-z]+){0,6}"
+_PAIR_NOUN_IT = r"(?:(?:la )?luce|(?:il )?(?:riscaldamento|termosifone))"
+_PAIR_NOUN_EN = r"(?:the )?(?:light|heating|radiator)"
+_SWITCH_PAIR = {
+    "it": re.compile(rf"(accendi|spegni) ({_PAIR_NOUN_IT}),? ed? ({_PAIR_NOUN_IT}) "
+                     r"((?:in|nel|nello|nella) ([a-zà-ù]+(?: [a-zà-ù]+){0,5}))"),
+    "en": re.compile(rf"((?:turn|switch) (?:on|off)) ({_PAIR_NOUN_EN}),? and ({_PAIR_NOUN_EN}) "
+                     rf"(in (?:the )?({_LABEL}))"),
+}
+
+
+def light_heat_pair(text, lang):
+    """Share one explicit switch verb between a light and heating in one named room."""
+    pattern = _SWITCH_PAIR.get(lang)
+    match = pattern and pattern.fullmatch(text.removesuffix(".").removesuffix("!"))
+    if not match or _UNSAFE.search(text):
+        return None
+    verb, first, second, location, room = match.groups()
+    light = "luce" if lang == "it" else "light"
+    if first.endswith(light) == second.endswith(light) or _JOIN.search(room):
+        return None
+    return f"{verb} {first}", f"{verb} {second} {location}", location, room
 
 
 def normalize_request(text, language):

@@ -16,6 +16,16 @@ class ProfilePhrasingTests(unittest.IsolatedAsyncioTestCase):
         self.agent = ConversationCoordinator(self.state)
         self.call = self.state.hass.call_service
 
+    async def test_one_switch_for_light_and_heat_in_one_area(self):
+        for text, language, targets in (
+            ("Accendi luce e riscaldamento in studio", "it", ("light.desk", "climate.red")),
+            ("Turn off the heating and the light in the office", "en", ("climate.red", "light.desk")),
+        ):
+            with self.subTest(text=text):
+                plan = await self.agent.plan("test", text, language)
+                self.assertEqual(plan.targets, targets)
+        self.call.assert_not_awaited()
+
     async def test_dim_does_not_change_color_or_select_maximum(self):
         for value in ("blue", "full brightness", "blue at 30 percent"):
             text = f"Dim the office light to {value}."

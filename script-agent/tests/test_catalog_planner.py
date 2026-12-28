@@ -1,11 +1,13 @@
 """Model proposals must never turn into arbitrary HA calls."""
 import json
 import unittest
+from itertools import product
 from unittest.mock import Mock
 
 from conversation import ConversationCoordinator
 from providers import OpenAIProvider, ProviderConfig, ToolAdapter
-from test_named_devices import DESK, KITCHEN
+from test_light_levels import HOBBY
+from test_named_devices import CORRIDOR, DESK, KITCHEN, SALONE
 from test_verified_phrasing import catalog
 
 
@@ -28,6 +30,72 @@ def attach(state, mode, *choices):
 
 
 class CatalogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_shared_switch_stays_local_for_each_heated_room(self):
+        rooms = (
+            ("in studio", "in the study", DESK, "studio"),
+            ("nello studio hobby", "in the second study", HOBBY, "studio_hobby"),
+            ("nel salone", "in the living room", SALONE, "soggiorno"),
+            ("in corridoio", "in the hallway", CORRIDOR, "corridoio"),
+            ("in bagno", "in the bathroom", "light.bagno_principale", "bagno"),
+            ("in camera", "in the bedroom", "light.camera_principale", "camera_da_letto"),
+        )
+        for mode in ("fallback", "standard"):
+            state = catalog()
+            agent = attach(state, mode)
+            for room, op, reverse, radiator in product(rooms, ("on", "off"), (False, True), (False, True)):
+                it, en, lamp, zone = room
+                targets = (zone, lamp) if reverse else (lamp, zone)
+                for lang, verb, light, heat, join, place in (
+                    ("it", "Accendi" if op == "on" else "Spegni", "luce",
+                     "il termosifone" if radiator else "riscaldamento", "e", it),
+                    ("en", f"Turn {op}", "the light", "the radiator" if radiator else "heating", "and", en),
+                ):
+                    first, second = (heat, light) if reverse else (light, heat)
+                    phrase = f"{verb} {first} {join} {second} {place}"
+                    with self.subTest(mode=mode, phrase=phrase):
+                        plan = await agent.handle(phrase, phrase, lang, dry_run=True)
+                        self.assertEqual(plan.kind, "action", plan.issues)
+                        self.assertEqual(plan.targets, targets)
+                        self.assertEqual([call.variables["action"] for call in plan.calls], [op, op])
+                        self.assertFalse(plan.results)
+            state.recognizer.get_catalog_plan.assert_not_called()
+            state.recognizer.get_tool_calls_with_history.assert_not_called()
+            state.hass.call_service.assert_not_called()
+
+    async def test_shared_switch_reaches_both_devices_locally(self):
+        for phrase, lang, op, reverse in (
+            ("Accendi luce e riscaldamento in studio", "it", "on", False),
+            ("Spegni la luce e il riscaldamento nello studio.", "it", "off", False),
+            ("Accendi il termosifone e la luce in studio", "it", "on", True),
+            ("Turn on the light and heating in the study", "en", "on", False),
+            ("Switch off the heating and the light in the study.", "en", "off", True),
+        ):
+            with self.subTest(phrase=phrase):
+                state = catalog()
+                agent = attach(state, "fallback")
+                plan = await agent.handle("a", phrase, lang, dry_run=True)
+                self.assertEqual(plan.kind, "action", plan.issues)
+                self.assertEqual(plan.targets, ("studio", DESK) if reverse else (DESK, "studio"))
+                self.assertEqual([call.variables["action"] for call in plan.calls], [op, op])
+                state.recognizer.get_catalog_plan.assert_not_called()
+                state.hass.call_service.assert_not_called()
+
+    async def test_shared_switch_never_executes_only_one_device(self):
+        for phrase in ("Accendi luce e riscaldamento", "Accendi luce e riscaldamento in cucina",
+                       "Accendi luce e riscaldamento in studio e garage",
+                       "Accendi riscaldamento e luce in studio magenta",
+                       "Accendi riscaldamento e luce in studio est",
+                       "Accendi riscaldamento e luce in studio?",
+                       "Accendi luce e riscaldamento in studio e poi spegni la cucina",
+                       "Non accendere luce e riscaldamento in studio",
+                       "Accendi luce e riscaldamento in studio se fa freddo"):
+            with self.subTest(phrase=phrase):
+                state = catalog()
+                agent = attach(state, "fallback", choose("light", "studio", "on"))
+                plan = await agent.handle("a", phrase, "it")
+                self.assertFalse(plan.calls)
+                state.hass.call_service.assert_not_called()
+
     async def test_negative_requests_do_not_need_the_catalog(self):
         for mode in ("fallback", "always"):
             state = catalog()

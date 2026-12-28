@@ -4,7 +4,7 @@ import re
 
 from action_validation import uncertain_command
 import inventory_commands as inventory
-from request_phrasing import normalize_request
+from request_phrasing import light_heat_pair, normalize_request
 import status_queries
 from home_profile import catalog, clean, identity
 from studio_palette import PALETTE, ALIASES
@@ -254,6 +254,15 @@ def resolve(rows, text, lang, listed=None, *, incomplete=()):
         text = re.sub(r"^per favore,? |,? (?:per favore|grazie)$", "", text)
     elif lang == "en":
         text = re.sub(r"^please,? |,? (?:please|thanks)$", "", text)
+    pair = light_heat_pair(text, lang)
+    if pair:
+        first, second, location, room = pair
+        actions = compound(rows, (f"{first} {location}", second))
+        if ({a.row["role"] for a in actions} != {"lights", "heat"}
+                or any(room not in a.row["names"] or a.options for a in actions)
+                or not actions[0].row["area"] or actions[0].row["area"] != actions[1].row["area"]):
+            raise Unclear
+        return actions
     request = inventory.parse(text, lang, max_rooms=len(rows))
     if request and request.kind == "invalid":
         raise Unclear

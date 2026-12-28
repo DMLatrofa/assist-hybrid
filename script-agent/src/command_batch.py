@@ -5,6 +5,7 @@ import re
 import unicodedata
 
 import room_heating as heating
+from request_phrasing import light_heat_pair
 import studio_white
 from named_devices import _MAIN_LIGHTS, _STUDIO_LIGHT, _HOBBY_LIGHT, _CORRIDOR_GROUP
 
@@ -105,6 +106,13 @@ def split(text, language):
         return None
     if _TRAILING_JOIN.search(clean) and start.search(clean):
         return ()
+
+    pair = light_heat_pair(clean, lang)
+    if pair:
+        # Reuse the two-command path, including its exact lamp and heating target checks.
+        first, second, _, room = pair
+        label = _EN_ROOMS.get(room) if lang == "en" else room
+        return (first, second) if label in _ROOM_LIGHTS else ()
 
     room = None
     if clean.startswith("in "):

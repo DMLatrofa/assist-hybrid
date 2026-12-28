@@ -7,6 +7,7 @@ import unicodedata
 
 from action_validation import _NUMBERS
 from catalog_phrasing import frame
+from request_phrasing import light_heat_pair
 
 
 def _words(pattern):
@@ -518,7 +519,8 @@ def _resolve(evidence, rows, selected, context, shared):
 
 def grounded(text: str, language: str, rows: list[dict], actions: list[dict]) -> bool:
     """Verify exact targets, operation, values, coverage and order for a validated proposal."""
-    if (language.lower().replace("_", "-").split("-")[0] not in {"it", "en"}
+    lang = language.lower().replace("_", "-").split("-")[0]
+    if (lang not in {"it", "en"}
             or not text or not actions or any(unicodedata.category(char).startswith("C") for char in text)):
         return False
     names, aliases = _catalog_names(rows)
@@ -532,6 +534,12 @@ def grounded(text: str, language: str, rows: list[dict], actions: list[dict]) ->
         return False
     if not text or re.search(r"\b(?:and|then|e|ed|poi|quindi|infine)[.,!?; ]*$", text):
         return False
+    pair = light_heat_pair(text, lang)
+    if pair:
+        first, second, location, room = pair
+        if room not in names:
+            return False
+        text = f"{first} {location} " + ("e " if lang == "it" else "and ") + second
     evidence = []
     for body, question, connector in _segments(text, aliases):
         if not question and not aliases.search(body) and _background(body):
@@ -573,6 +581,10 @@ def grounded(text: str, language: str, rows: list[dict], actions: list[dict]) ->
             seen.add(row["id"])
             expected.append((row, clause.op, clause.values))
 
+    if pair and (len(expected) != 2 or not _one_area([row for row, _, _ in expected])
+                 or {row["kind"] for row, _, _ in expected} != {"light", "heating"}
+                 or any(row not in names[room] for row, _, _ in expected)):
+        return False
     if len(expected) != len(actions):
         return False
     for (row, op, values), proposal in zip(expected, actions):

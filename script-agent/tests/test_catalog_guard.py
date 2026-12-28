@@ -29,6 +29,18 @@ class CatalogGuardTests(unittest.TestCase):
             with self.subTest(text=text, actions=actions):
                 self.assertEqual(grounded(text, language, ROWS, actions), expected)
 
+    def test_shared_switch_needs_both_roles_in_one_room(self):
+        text = "Accendi luce e riscaldamento in studio"
+        light, heat = action("d1", "on"), action("d3", "on")
+        self.assertTrue(grounded(text, "it", ROWS, [light, heat]))
+        for actions in ([light], [heat], [heat, light], [light, action("d3", "off")],
+                        [action("d2", "on"), heat], [light, action("d12", "on")]):
+            self.assertFalse(grounded(text, "it", ROWS, actions))
+        wrong = [dict(r, area="Elsewhere") if r["id"] == "d3" else r for r in ROWS]
+        self.assertFalse(grounded(text, "it", wrong, [light, heat]))
+        ambiguous = ROWS + [dict(ROWS[0], id="d13")]
+        self.assertFalse(grounded(text, "it", ambiguous, [light, heat]))
+
     def test_longest_alias_and_requested_domain(self):
         self.assert_grounding(True, [
             ("Mi riaccendi la lampada del secondo studio?", "it", [action("d2", "on")]),
