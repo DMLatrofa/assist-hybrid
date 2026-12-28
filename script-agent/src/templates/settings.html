@@ -50,6 +50,18 @@
     <form id="provider-form" class="prompt-form">
       <label>Mode <select id="provider-mode"><option value="local">Local</option><option value="hybrid">Hybrid</option><option value="api">API only</option></select></label>
       <div id="provider-profiles"></div>
+      {% if chatgpt_enabled %}
+      <div id="catalog-settings" class="controls" hidden>
+        <label for="catalog-mode">ChatGPT home catalog</label>
+        <select id="catalog-mode" aria-describedby="catalog-sharing catalog-routing" disabled>
+          <option value="standard">Standard (default)</option>
+          <option value="fallback">Use catalog as a fallback</option>
+          <option value="always">Always use catalog for eligible home requests</option>
+        </select>
+        <p id="catalog-routing" class="muted">Standard keeps the current routing. Fallback consults ChatGPT with the catalog when the usual routing cannot resolve an eligible request. Always consults ChatGPT earlier for eligible home requests.</p>
+        <p id="catalog-sharing" class="muted">Opting in lets ChatGPT receive allowed device and room names, aliases, capabilities, and limited state values relevant to the request. Names can include devices you did not mention. ChatGPT also receives summaries of validated commands from this conversation. This applies to script routing and direct-control profiles. Assist Hybrid still checks permissions and validates proposed actions.</p>
+      </div>
+      {% endif %}
       <fieldset>
         <legend>Conversation history</legend>
         <label><input type="checkbox" id="extended-history"> Reserve more Gemma context for history in automatic mode</label>
@@ -197,6 +209,8 @@ effective runtime configuration.</p>
   const providerForm = document.getElementById("provider-form");
   const status = document.getElementById("provider-status");
   const container = document.getElementById("provider-profiles");
+  const catalogSettings = document.getElementById("catalog-settings");
+  const catalogMode = document.getElementById("catalog-mode");
   const fields = {};
   let revision;
   async function json(url, body) {
@@ -223,6 +237,7 @@ effective runtime configuration.</p>
     modelViews.length = 0;
     document.getElementById("provider-mode").value = config.mode;
     document.getElementById("extended-history").checked = config.extended_history === true;
+    if (catalogMode) catalogMode.value = config.catalog_mode || "standard";
     container.replaceChildren();
     for (const role of ["tools", "chat", "chat_fallback", "stt_primary", "stt_fallback"]) {
       const group = document.createElement("fieldset");
@@ -336,6 +351,14 @@ effective runtime configuration.</p>
         };
         refresh();
       }
+      if (role === "tools" && catalogMode) {
+        const updateCatalog = () => {
+          catalogSettings.hidden = catalogMode.disabled = f.kind.value !== "chatgpt";
+        };
+        f.kind.addEventListener("change", updateCatalog);
+        updateCatalog();
+        group.append(catalogSettings);
+      }
       f.endpoint.oninput = () => {
         if (f.endpoint.value.replace(/\/+$/, "") !== values.endpoint) {
           f.api_key.value = "";
@@ -379,6 +402,7 @@ effective runtime configuration.</p>
       for (const [key, input] of Object.entries(fields[role])) config[role][key] =
         key === "timeout" ? Number(input.value) : key === "clear_key" ? input.checked : input.value;
     }
+    config.catalog_mode = config.tools.kind === "chatgpt" && catalogMode ? catalogMode.value : "standard";
     config.stt = {primary: config.stt_primary, fallback: config.stt_fallback};
     delete config.stt_primary; delete config.stt_fallback;
     if (config.mode === "local" && Object.values(fields).some(f => ["api","chatgpt"].includes(f.kind.value))) {

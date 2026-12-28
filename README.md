@@ -6,6 +6,8 @@ A local-first conversation agent for Home Assistant. Try it in English or Italia
 
 **Cloud options in this checkout** · New ChatGPT plan profiles select GPT-6 Luna with low reasoning effort. The preview requires a local image build. DeepSeek and OpenAI speech APIs use separate credentials. [ChatGPT and speech setup](docs/CLOUD.md).
 
+The optional [ChatGPT home catalog](docs/CLOUD.md#chatgpt-home-catalog) lets ChatGPT propose English or Italian commands using your allowed devices, aliases and available actions. Keep the existing routing, consult the catalog after a local miss, or use it for every eligible home request. Hybrid validates each proposal locally.
+
 ## Start with the dashboard
 
 On a Linux x86-64 Docker host, clone this repository and run `./hybrid setup`. Open the temporary link shown in the terminal. Configure Home Assistant, CPU limits, credentials and the speech stack in the browser. Run `./hybrid up`, then open [My home](http://127.0.0.1:15026/house) with your dashboard password. New installations offer automatic discovery with either the published image or a local build. Review your Assist exposure in Home Assistant before connecting a microphone. Existing manual profiles retain their selection. [Deployment instructions](docs/DEPLOYMENT.md) cover remote access, speech services and bridge installation.

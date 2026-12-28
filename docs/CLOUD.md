@@ -31,7 +31,23 @@ To return to local speech, select managed or external voice services, enable a l
 
 Before returning to the v1.1.1 image, switch away from ChatGPT profiles and remove dedicated speech keys from the mounted credentials file. For each official speech API you keep, configure an endpoint-matched role key (`stt_primary` or `stt_fallback`) first. Otherwise, disable the API or switch to Wyoming before downgrading. The launcher checks compatibility in a separate container before replacing the service. If it stops, keep **Build from this checkout** while adjusting the configuration.
 
-**My home** keeps direct device commands and validation local. The script tool provider proposes calls for script routing. Home Assistant continues to execute validated actions. ChatGPT receives the text, relevant history, instructions and tool definitions for requests routed to it. Alias configuration can include catalog search results. The optional DeepSeek home summaries setting remains specific to DeepSeek.
+In Standard mode, **My home** resolves direct device commands locally. With script routing, the tool provider can propose calls for local validation. ChatGPT receives the text, relevant history, instructions and tool definitions for requests routed to it. Alias configuration can include catalog search results. The optional DeepSeek home summaries setting remains specific to DeepSeek.
+
+## ChatGPT home catalog
+
+Select **ChatGPT** for the tool provider in **Settings**, sign in and choose a **ChatGPT home catalog** policy. Save the settings and restart the service. Existing installations and new profiles start in Standard mode. Switching the tool provider away from ChatGPT resets the policy.
+
+| Policy | When the catalog is shared |
+| --- | --- |
+| Standard | Never through this planner. The existing routing and tool definitions still apply. |
+| Use catalog as a fallback | When the local path cannot resolve an eligible home request. This keeps straightforward commands fast. |
+| Always use catalog for eligible home requests | Before resolving eligible home requests, even if a local rule could handle them. This uses more of the signed-in plan. |
+
+Both opt-in policies send the current text, relevant administrator guidance, summaries of validated commands and outcomes in the same conversation, and the supported action catalog. Every eligible entry can be included, even if its name was absent from the request. Entries include spoken names, aliases, rooms, allowed operations, supported settings and temporary identifiers. Matching lights, heating controls and fans may include a limited state hint. Device names and aliases can identify people. Review them before opting in. The planner excludes raw previous transcripts, unrelated conversations, shopping items, recordings and Home Assistant entity IDs. Speech recognition has its own data settings.
+
+The direct profile uses selected or discovered lights, heating controls, temperature and humidity sensors, and configured named scripts. Script routing uses its verified adapters for lighting, room heating, sensors and the timed fan. The catalog also supports active-device lists. The planner cannot call arbitrary Home Assistant services or add new permissions. Shopping, clock and calendar questions, alias setup, whole-home selectors and protected clarification flows retain their own routes. Optional free-form Studio shade interpretation stays on its existing path.
+
+Try a preview such as “Could you turn off the study light and read the office temperature?” or “Mi spegni la luce dello studio e mi dici la temperatura in cucina?” Adjust the names to your home. A proposal can include up to eight distinct entries with one optional read at the end. Hybrid checks the requested names, order, values and permissions locally. An incomplete, conflicting or unsupported proposal stops before dispatch. A failure during dispatch can still leave earlier actions applied. Select **Standard** and restart to restore the previous routing.
 
 ## Clarification and recovery
 

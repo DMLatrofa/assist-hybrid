@@ -404,6 +404,9 @@ def make_web_server(state: AppState, benchmark_fixture_path: Union[str, Path],
                     # Older clients edit only LLM profiles. Validate only newly supplied keys.
                     raw["stt"] = asdict(current.stt)
                 raw.setdefault("extended_history", current.extended_history)
+                tools = raw.get("tools")
+                if isinstance(tools, dict) and tools.get("kind") == "chatgpt":
+                    raw.setdefault("catalog_mode", current.catalog_mode)
                 chat = raw.get("chat") or {}
                 if isinstance(chat, dict):
                     raw.setdefault("deepseek_home_context", current.deepseek_home_context

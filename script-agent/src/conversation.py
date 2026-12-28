@@ -30,6 +30,7 @@ import studio_combo
 import command_batch as batch
 import status_queries
 import inventory_commands as inventory
+import catalog_planner
 from home_extras import (LED_ENTITY, HomeExtra, agreed_clock_question, execute_home_extra,
                          home_extra_current_exposure, home_extra_exposed, recognize_home_extra)
 from fast_temperature import AreaPrompt, area_fragment, explicit_degrees, recognize_temperature
@@ -552,6 +553,43 @@ class ConversationCoordinator:
                 return None
         return command
 
+    async def _catalog_route(self, session, raw, text, lang, satellite, scope, extra, listing=None):
+        if (not catalog_planner.eligible(self.state, raw, lang, session, extra, listing)
+                or is_alias_request(raw) or _CANCEL.fullmatch(raw.strip())
+                or is_cancel(raw, lang) or batch.YES.fullmatch(raw.strip())):
+            return None
+        if catalog_planner.veto(raw):
+            return catalog_planner.stopped(lang)
+        if lang == "it" and _LIGHT_NEEDS_ROOM.fullmatch(text) and uses_individual_light_routes(self._catalog()):
+            return Plan("clarify", "In quale stanza?", issues=["missing-target"],
+                        source="room-light", pending_text=text)
+        if lang == "it" and heating.radiator_only(text):
+            return None  # Keep the existing satellite and room clarification path.
+        if lang == "it":
+            level = light_levels.parse(text)
+            if level and (not level.name or level.percent == 0):
+                return None  # The local route handles contextual levels and zero as off.
+            combo = studio_combo.parse(text)
+            shade = combo.shade if combo else studio_palette.description(text)
+            if shade and shade not in studio_palette.PALETTE:
+                return None  # Free-form shades have their own guarded interpreter.
+        if (_REFERENCE.search(text) and session.history) or last_command_reply(text, session.history):
+            return None
+        if catalog_planner.mode(self.state) == "fallback":
+            if extra:
+                return extra
+            local = await self._compound(text, lang, satellite, scope, listing)
+            if local is None:
+                local = await self._batch_item(text, lang, satellite, scope)
+            if local and local.kind in ("action", "error", "accepted"):
+                return local
+        candidate = await catalog_planner.script_plan(self, session, raw, lang, satellite, scope)
+        if isinstance(candidate, Plan) and candidate.kind == "clarify":
+            question = _temperature_question(self.state, text, lang)
+            if question and not uncertain_command(raw):
+                return question
+        return candidate
+
     async def plan(self, conversation_id: str, text: str, language: str,
                    satellite=None) -> Plan:
         """Inspect the current session and propose an action without executing it."""
@@ -565,10 +603,18 @@ class ConversationCoordinator:
                 return await self._alias_turn(None, text, language, conversation_id, None,
                                               None, True, self._snapshot(), previous, None)
             satellite_variable = satellite.as_script_variable(language) if satellite else None
+            raw = text
             text = self._script_request(text, language)
             if text is None:
                 return Plan("clarify", "Quale dispositivo intendi?", issues=["ambiguous-target"])
             extra = recognize_home_extra(text, language, self.state)
+            if catalog_planner.mode(self.state) != "standard":
+                candidate = await self._catalog_route(session, raw, text, speech_language(language),
+                                                      satellite, (self._snapshot(), True, satellite_variable), extra)
+                if isinstance(candidate, Plan):
+                    return candidate
+                if isinstance(candidate, HomeExtra):
+                    extra = candidate
             if extra:
                 return await self._home_extra(extra, self._snapshot(), True)
             compound = await self._compound(text, language, satellite,
@@ -1519,7 +1565,8 @@ class ConversationCoordinator:
                 else:
                     flight.task.cancel()
 
-    async def _profile_turn(self, session, text, lang, snapshot, dry_run, flight=None, listing=None):
+    async def _profile_turn(self, session, text, lang, snapshot, dry_run, flight=None, listing=None,
+                            *, allow_catalog=True):
         import profile_commands
         profile = self.state.home_profile
         if lang not in ("it", "en") or not profile["active"] or not self._current(snapshot):
@@ -1544,12 +1591,23 @@ class ConversationCoordinator:
         if lang == "en" and re.fullmatch(
                 r"(?:what time is it|what's the time|what day is it|what's the date)[?]?", text.strip(), re.I):
             return await self._plan(session, text, lang)
+        verified = None
+        if (allow_catalog and not prompt and not is_alias_request(text)
+                and catalog_planner.eligible(self.state, text, lang, session, extra, listing)):
+            if catalog_planner.veto(text):
+                return catalog_planner.stopped(lang)
+            if (catalog_planner.mode(self.state) != "fallback"
+                    or not profile_commands.locally_resolved(profile, text, lang, listing)):
+                verified = await catalog_planner.propose(self, session, text, lang, snapshot, direct=True)
+                if isinstance(verified, Plan):
+                    return verified
         if dry_run:
-            return await profile_commands.run(self, profile, text, lang, snapshot, True)
+            return await profile_commands.run(self, profile, text, lang, snapshot, True, verified=verified)
         async with self.dispatch_lock:
-            plan = await profile_commands.run(self, profile, text, lang, snapshot, False, flight, session, listing)
+            plan = await profile_commands.run(self, profile, text, lang, snapshot, False, flight, session, listing,
+                                              verified=verified)
         chat = getattr(self.state, "chat_router", None)
-        if (plan.kind == "clarify" and chat and route_request(text) == "chat"
+        if (verified is None and plan.kind == "clarify" and chat and route_request(text) == "chat"
                 and not is_alias_request(text) and self._current(snapshot)
                 and not any(re.search(r"\b" + re.escape(name) + r"\b", text.casefold())
                             for row in profile["items"] for name in row["names"])):
@@ -1559,7 +1617,9 @@ class ConversationCoordinator:
                 plan = Plan("reply", redact_content(response), source="chat")
             except (ProviderError, OSError, ValueError):
                 plan = Plan("reply", "Chat unavailable." if lang == "en" else "Chat non disponibile.")
-        session.record(text, plan.text, "chat" if plan.source == "chat" else plan.kind, plan.targets)
+        command = plan._command if catalog_planner.mode(self.state) != "standard" else ""
+        session.record(text, plan.text, "chat" if plan.source == "chat" else plan.kind, plan.targets,
+                       command=command, outcome="accepted" if command and plan.results else "")
         return plan
 
     async def _profile_voice(self, session, text, lang, snapshot, dry_run, flight, listing,
@@ -1625,7 +1685,8 @@ class ConversationCoordinator:
             # Try the regular local route first, including an exact answer to "Which room?".
             last_turn = session.history[-1] if session.history else None
             plan = conflict() if doubt else await self._profile_turn(
-                session, text, lang, snapshot, dry_run, flight, listing)
+                session, text, lang, snapshot, dry_run, flight, listing,
+                allow_catalog=not (pending or heat_question or record and record.vosk_text))
             if (plan.kind != "clarify" or flight.dispatched or flight.abandoned or not record
                     or not record.audio or record.vosk_text or heat_question or listing
                     or not runtime.config.fallback or not self._current(snapshot)):
@@ -1666,7 +1727,7 @@ class ConversationCoordinator:
                 return conflict()
             if session.history and session.history[-1] is not last_turn and session.history[-1].kind == "clarify":
                 session.history.pop()
-            result = await self._profile_turn(session, command, lang, snapshot, dry_run, flight)
+            result = await self._profile_turn(session, command, lang, snapshot, dry_run, flight, allow_catalog=False)
             result.stt = stt
             return result
         finally:
@@ -1817,6 +1878,7 @@ class ConversationCoordinator:
                         vault.discard(conversation_id, turn_id)
                     return question
             elif not doubt:
+                raw = text
                 text = self._script_request(text, language)
                 if text is None:
                     if vault:
@@ -1824,6 +1886,20 @@ class ConversationCoordinator:
                     session.abandon_pending()
                     return Plan("clarify", "Quale dispositivo intendi?", issues=["ambiguous-target"])
                 extra = recognize_home_extra(text, language, self.state)
+                if (not simple and not related and not disputed and not area_prompt and not temperature_context
+                        and not (record and record.disagreement) and catalog_planner.mode(self.state) != "standard"):
+                    try:
+                        candidate = await self._catalog_route(session, raw, text, lang, satellite, scope,
+                                                              extra, listing)
+                    except asyncio.CancelledError:
+                        if vault:
+                            vault.discard(conversation_id, previous_audio, turn_id if bound else None)
+                        session.abandon_pending()
+                        raise
+                    if isinstance(candidate, Plan):
+                        compound, extra = candidate, None
+                    elif isinstance(candidate, HomeExtra):
+                        extra = candidate
             if extra:
                 if vault:
                     vault.discard(conversation_id, previous_audio, turn_id if bound else None)
@@ -1831,7 +1907,7 @@ class ConversationCoordinator:
                 session.record("", "", "ignored")
                 return await self._home_extra(extra, snapshot, dry_run, flight,
                                               expected_action, expected_revision, session, scope)
-            if not doubt:
+            if not doubt and compound is None:
                 compound = await self._compound(text, language, satellite, scope, listing)
             level_plan = None if compound else self._level_turn(session, text, language, satellite, scope)
             temperature_plan = self._plan_temperature(session, temperature_context, text, dry_run,

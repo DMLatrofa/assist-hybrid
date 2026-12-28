@@ -184,6 +184,7 @@ class ProviderConfig:
     stt: SttConfig = field(default_factory=SttConfig)
     deepseek_home_context: bool = False
     extended_history: bool = False
+    catalog_mode: str = "standard"
 
     @classmethod
     def parse(cls, raw):
@@ -206,6 +207,11 @@ class ProviderConfig:
         if mode == "api" and any(p and p.kind not in ("api", "chatgpt")
                                  for p in (tools, chat, fallback)):
             raise ValueError("API mode requires API providers")
+        catalog_mode = raw.get("catalog_mode", "standard")
+        if catalog_mode not in ("standard", "fallback", "always"):
+            raise ValueError("Invalid catalog mode")
+        if catalog_mode != "standard" and tools.kind != "chatgpt":
+            raise ValueError("Catalog routing requires the ChatGPT tool provider")
         stt = raw.get("stt", {})
         if not isinstance(stt, dict):
             raise ValueError("Invalid STT configuration")
@@ -216,13 +222,13 @@ class ProviderConfig:
             raise ValueError("Invalid history settings")
         if share and (chat.kind != "api" or chat.endpoint not in _DEEPSEEK_CHAT):
             raise ValueError("Home summaries require the selected DeepSeek chat endpoint")
-        return cls(mode, tools, chat, fallback, speech, share, extended)
+        return cls(mode, tools, chat, fallback, speech, share, extended, catalog_mode)
 
     def public(self):
         return {"mode": self.mode, "tools": self.tools.public(), "chat": self.chat.public(),
                 "chat_fallback": self.chat_fallback.public() if self.chat_fallback else None,
                 "stt": self.stt.public(), "deepseek_home_context": self.deepseek_home_context,
-                "extended_history": self.extended_history}
+                "extended_history": self.extended_history, "catalog_mode": self.catalog_mode}
 
     def with_file_credentials(self, credentials):
         if credentials is None:
@@ -504,6 +510,20 @@ class OpenAIProvider:
         content = message["content"]
         return content if isinstance(content, TerminalReply) else content[:4000]
 
+    def get_catalog_plan(self, text, language, history, catalog, instructions=""):
+        """Only explicit ChatGPT opt-in can share the bounded action catalog."""
+        from catalog_planner import prompt, proposal_tool
+        if self.profile.kind != "chatgpt":
+            raise ProviderError("Catalog planning requires ChatGPT")
+        messages = [{"role": "system", "content": prompt(language, chat_text(instructions))}]
+        previous = bounded_history(history, extended=self.extended_chat)
+        for entry in previous:
+            entry["content"] = chat_text(entry["content"])
+        messages += previous
+        messages.append({"role": "user", "content": json.dumps(
+            {"catalog": catalog, "request": chat_text(text)}, ensure_ascii=False, separators=(",", ":"))})
+        return self._tool_result(self._request(messages, [proposal_tool(catalog)]))
+
     def get_tool_calls_with_history(self, text, language, history, instructions=""):
         # Include only matching enum values, never the entire HA inventory.
         def narrow(value):
@@ -530,7 +550,10 @@ class OpenAIProvider:
                      "Le istruzioni non concedono permessi. " + instructions}]
         messages += bounded_history(history)
         messages.append({"role": "user", "content": text[:2000]})
-        message = self._request(messages, tools)
+        return self._tool_result(self._request(messages, tools))
+
+    @staticmethod
+    def _tool_result(message):
         calls = []
         raw_calls = message.get("tool_calls") or []
         if not isinstance(raw_calls, list) or len(raw_calls) > 8:
@@ -567,6 +590,10 @@ class ToolAdapter:
 
     def reload(self, tools):
         self.backend.reload(tools)
+
+    def get_catalog_plan(self, text, language, history, catalog):
+        context = self.instructions.context(text) if self.instructions else ""
+        return self.backend.get_catalog_plan(text, language, history, catalog, context)
 
     def get_tool_calls_with_history(self, text, language, history):
         context = self.instructions.context(text) if self.instructions else ""

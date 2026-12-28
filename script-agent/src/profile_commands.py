@@ -280,6 +280,18 @@ def resolve(rows, text, lang, listed=None, *, incomplete=()):
     return actions
 
 
+def locally_resolved(profile, text, lang, listing):
+    """Choose the route without fetching device state or dispatching a preview."""
+    rows = profile["items"]
+    body = clean(text)
+    if status_queries.question(body, lang) or sensor(rows, status_queries.read_question_body(body, lang)):
+        return True
+    try:
+        return bool(resolve(rows, text, lang, listing, incomplete=profile.get("incomplete", ())))
+    except Unclear:
+        return False
+
+
 def radiator_question(rows, text):
     """Offer one named room only. A later yes must resolve the same configured entity."""
     from italian_dictionary import heating_hint
@@ -375,7 +387,32 @@ def label(action, params, en):
     return " ".join(filter(None, (verb, prefix, action.row["names"][0]))) + details
 
 
-async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, session=None, listing=None):
+async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, session=None, listing=None,
+              *, verified=None):
+    if verified and len(verified) > 1 and verified[-1][2]["op"] == "read":
+        # Check the final read before sending any writes. After a successful
+        # dispatch, refresh it to avoid answering with the preflight state.
+        check = await _execute(coordinator, profile, text, lang, snapshot, True, verified=verified[-1:])
+        if check.kind != "reply" or check.issues:
+            return check
+        plan = await _execute(coordinator, profile, text, lang, snapshot, dry_run, flight,
+                              session, listing, verified=verified[:-1])
+        if plan.kind == "action":
+            if dry_run:
+                plan.text += " Then read the requested status." if lang == "en" else " Poi leggi lo stato richiesto."
+            elif coordinator._current(snapshot):
+                read = await _execute(coordinator, profile, text, lang, snapshot, False, flight,
+                                      session, verified=verified[-1:])
+                plan.text += " " + read.text
+                plan.issues.extend(read.issues)
+                plan._listen_for_followup = getattr(read, "_listen_for_followup", False)
+        return plan
+    return await _execute(coordinator, profile, text, lang, snapshot, dry_run, flight, session, listing,
+                          verified=verified)
+
+
+async def _execute(coordinator, profile, text, lang, snapshot, dry_run, flight=None, session=None, listing=None,
+                   *, verified=None):
     from conversation import Plan
     from home_extras import _pending_items
     state = coordinator.state
@@ -400,7 +437,10 @@ async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, 
             if automatic_home.fingerprint(info) != automatic_home.fingerprint(state.hass_info):
                 raise Unclear
         available = catalog(info)
-        query = status_queries.question(text, lang)
+        query = status_queries.question(text, lang) if verified is None else None
+        if verified and verified[0][1].endswith("_on"):
+            from catalog_planner import status_kind
+            query = status_kind(verified[0][1], text)
         if query:
             role = "lights" if query == "lights" else "heat"
             if role in profile.get("incomplete", ()):
@@ -430,7 +470,9 @@ async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, 
                 session.listing = inventory.Listing(scope, coordinator.store.clock() + 60, lang, role, ids)
                 plan._listen_for_followup = True
             return plan
-        reading = sensor(rows, status_queries.read_question_body(text, lang))
+        reading = sensor(rows, status_queries.read_question_body(text, lang)) if verified is None else None
+        if verified and verified[0][1] in ("temperature", "humidity"):
+            reading = next(r for r in rows if r["id"] == verified[0][0])
         if reading:
             live = checked(reading, info, available)
             unit = live.attributes.get("unit_of_measurement")
@@ -438,7 +480,10 @@ async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, 
                 raise Unclear
             return reply(f"{reading['names'][0]}: {float(live.state):g} {unit}.")
         item = re.fullmatch(r"(aggiungi|completa|add|complete) (.{1,100}?) (?:alla lista della spesa|dalla lista della spesa|to the shopping list|on the shopping list)", text)
-        if item or text in ("lista della spesa", "leggi la lista della spesa", "what's on the shopping list", "read the shopping list"):
+        if verified is not None:
+            from catalog_planner import direct_actions
+            actions = direct_actions(rows, verified)
+        elif item or text in ("lista della spesa", "leggi la lista della spesa", "what's on the shopping list", "read the shopping list"):
             todo = next((r for r in rows if r["role"] == "shopping"), None)
             if not todo or re.search(r"\b(?:e|and|non|not)\b", text) or item and uncertain_command(raw):
                 raise Unclear
@@ -482,9 +527,10 @@ async def run(coordinator, profile, text, lang, snapshot, dry_run, flight=None, 
                 results.append({"script": key, "status": "accepted"})
         finally:
             state.configuration_lock.release()
-        if len(actions) == 1 and actions[0].row["role"] == "lights" and not actions[0].options:
-            return reply("Got it." if en else "Ricevuto.", "action", targets=ids, results=results)
-        return reply(("Accepted: " if en else "Accettato: ") + summary, "action", targets=ids, results=results)
+        brief = len(actions) == 1 and actions[0].row["role"] == "lights" and not actions[0].options
+        message = ("Got it." if en else "Ricevuto.") if brief else ("Accepted: " if en else "Accettato: ") + summary
+        command = summary if all(a.row["role"] != "shopping" for a in actions) else ""
+        return reply(message, "action", targets=ids, results=results, command=command)
     except Unclear:
         return reply("Check the device name or availability." if en else
                      "Verifica il nome o la disponibilità del dispositivo.", "clarify", issues=["profile-unresolved"])
