@@ -7,6 +7,8 @@ __pycache__/
 *.key
 *.pem
 *.wav
+!tools/speech/en.wav
+!tools/speech/it.wav
 *.gguf
 *.npy
 *.npz

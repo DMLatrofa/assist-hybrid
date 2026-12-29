@@ -1,6 +1,10 @@
 # Assist Hybrid
 
-## 1.2.0
+## 1.2.1
+
+- Compare all three speech engines on fixed, checksum-verified synthetic samples in English and Italian. Test fresh Piper synthesis and the live Wyoming connection separately.
+
+## 1.2.0 (source only)
 
 - Choose local Gemma or an optional ChatGPT plan for script tool calling. Configure conversation separately. New ChatGPT profiles use GPT-6 Luna with low reasoning effort.
 - Validate English and Italian home requests locally when ChatGPT proposes actions from the allowed device catalog.

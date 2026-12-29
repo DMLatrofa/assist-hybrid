@@ -1,6 +1,6 @@
 # ChatGPT and speech APIs
 
-Both the v1.2.0 CPU image and a local build support these settings. Local processing is the default. Turning on a cloud provider changes which data leaves the home.
+Both the v1.2.1 CPU image and a local build support these settings. Local processing is the default. Turning on a cloud provider changes which data leaves the home.
 
 | Profile | Conversation | Script tools | Primary speech | After a failed clarification |
 | --- | --- | --- | --- | --- |

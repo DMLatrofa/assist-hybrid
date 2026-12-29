@@ -21,8 +21,10 @@ finish() {
 }
 trap finish EXIT
 compose up -d --wait --wait-timeout 600 piper-en piper-it whisper
-compose run --no-deps --pull never --rm -T script-agent /usr/src/.venv/bin/python - <<'PY'
+compose run --no-deps --pull never --rm -T -v "$PWD/tools/speech:/fixtures:ro" script-agent /usr/src/.venv/bin/python - <<'PY'
 import asyncio
+import hashlib
+import wave
 from pathlib import Path
 from italian_stt import model_dir, _build_decoder
 from provision import install, synthesize
@@ -35,9 +37,16 @@ install(data)
 stt = ProviderConfig.load(data / 'providers.json').stt.primary
 decode = _build_decoder(model_dir(data), ('it', 'en'))
 assert decode.languages == {'it', 'en'}
-for language, phrase in [('en', 'turn on the kitchen light'), ('it', 'accendi la luce della cucina')]:
-    signal = asyncio.run(synthesize('piper-' + language, 10200, phrase))
-    audio = (signal.clip(-1, .9999) * 32768).astype('<i2').tobytes()
+for language, phrase, digest in (
+    ('en', 'turn on the kitchen light', 'e0beeae8938e010833aec1f7e38913bcd6f0765d3733486c21107f3c8c76b464'),
+    ('it', 'accendi la luce della cucina', '703bc1c99434c5b8abb9847ba58ed62750434149bc39a871e48c527a74b28914'),
+):
+    # install() checks four fresh Piper utterances per language. Use the same
+    # input bytes across runners to compare all three speech engines.
+    with wave.open(f'/fixtures/{language}.wav', 'rb') as clip:
+        assert (clip.getnchannels(), clip.getsampwidth(), clip.getframerate()) == (1, 2, 16000)
+        audio = clip.readframes(clip.getnframes())
+    assert hashlib.sha256(audio).hexdigest() == digest
     text = asyncio.run(transcribe(stt, audio, AudioFormat(), language))
     result = decode(audio, language=language)
     report = Engine(data / ('vosk-' + language), language).decode(audio, [phrase])
@@ -46,6 +55,12 @@ for language, phrase in [('en', 'turn on the kitchen light'), ('it', 'accendi la
         assert isinstance(transcript, str) and transcript.casefold().strip().rstrip(".!") == phrase, (language, engine, transcript)
     assert report["status"] == "candidate" and report["phrases"] == 1
     assert (data / ("vosk-" + language) / "simple.enabled").is_file()
+    # Check live transport separately. Keep the varying transcript visible in CI.
+    signal = asyncio.run(synthesize('piper-' + language, 10200, phrase))
+    sample = (signal.clip(-1, .9999) * 32768).astype('<i2').tobytes()
+    live = asyncio.run(transcribe(stt, sample, AudioFormat(), language))
+    assert live and live.strip(), (language, 'No transcript from Wyoming')
+    print(language, 'Fresh Piper to Whisper:', live, flush=True)
 install(data)
 print('Cold install and model reuse OK')
 PY

@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parent
 ROLES = ("chat", "chat_fallback", "tools", "stt_primary", "stt_fallback")
 STT_HOSTS = {"openai": "https://api.openai.com/v1", "deepseek": "https://api.deepseek.com/v1"}
-IMAGE = "ghcr.io/dmlatrofa/assist-hybrid:v1.2.0"
+IMAGE = "ghcr.io/dmlatrofa/assist-hybrid:v1.2.1"
 MIN_ADMIN_LENGTH = 32
 
 

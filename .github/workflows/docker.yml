@@ -66,14 +66,14 @@ jobs:
           bash -n hybrid
 
       - name: Exercise English and Italian speech with synthetic audio
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.2.0')
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.2.1')
         env:
           SCRIPT_AGENT_CPU_IMAGE: assist-hybrid:ci
         run: ./check-speech
 
   distribution:
     needs: verify
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.2.0')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.2.1')
     permissions:
       contents: write
       packages: write
@@ -103,7 +103,7 @@ jobs:
           SCRIPT_AGENT_CPU_IMAGE: assist-hybrid:release
         run: ./check-compose
       - name: Publish the tested image
-        if: github.ref == 'refs/tags/v1.2.0'
+        if: github.ref == 'refs/tags/v1.2.1'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -117,7 +117,7 @@ jobs:
           docker push "$image:latest"
           docker logout ghcr.io
       - name: Attach the same CPU image to a draft release
-        if: github.ref == 'refs/tags/v1.2.0'
+        if: github.ref == 'refs/tags/v1.2.1'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
